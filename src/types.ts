@@ -266,4 +266,36 @@ export interface VsmRendererOptions {
    * {@link VsmRenderer.destroy}.
    */
   autoResize?: boolean;
+  /**
+   * When `true`, every holon (an S1 unit with `children`) is rendered filled
+   * with its nested VSM at once, instead of only via drill-down: its op
+   * circle holds the child system's S1 units (recursively, so all recursion
+   * levels are visible simultaneously) and its management box — rotated 45°
+   * on the circle's axis — holds the child metasystem (S5/S4/S3 bars), with
+   * S3* and S2 markers in the gap between them. Every level is drawn with the
+   * same holon shape; holon interiors are drawn only once they are large
+   * enough on the physical screen (device pixels) and near the viewport, so
+   * the cost follows what is visible. Default `false`. Change at runtime with
+   * {@link VsmRenderer.setRecursive}. Enabling recursive mode also enables
+   * infinite zoom (unless `infiniteZoom` was set explicitly), because deep
+   * nesting levels are sub-pixel at the default `MAX_ZOOM` clamp.
+   */
+  recursive?: boolean;
+  /**
+   * How many recursion levels are rendered inside each holon when
+   * {@link recursive} is on. Default `Infinity` — the whole tree; levels are
+   * laid out and drawn only as they become visible, so deep or large trees
+   * stay cheap. Pass a number to show fewer levels.
+   * Change at runtime with {@link VsmRenderer.setRecursionDepth}.
+   */
+  recursionDepth?: number;
+  /**
+   * When `true`, zoom is effectively unbounded: {@link VsmRenderer.zoomIn} /
+   * {@link VsmRenderer.zoomOut} and the mouse wheel are no longer clamped to
+   * `MIN_ZOOM`/`MAX_ZOOM` (they are only kept within a numerically safe
+   * range). Needed to zoom into deeply nested recursion levels shown by
+   * {@link recursive}. Default `false`. Change at runtime with
+   * {@link VsmRenderer.setInfiniteZoom}.
+   */
+  infiniteZoom?: boolean;
 }

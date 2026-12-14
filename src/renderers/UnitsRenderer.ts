@@ -4,9 +4,35 @@
  */
 
 import Konva from 'konva';
-import { VsmSystem, VsmEvent, S1Unit } from '../types';
+import { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../types';
 import { COLORS, type Palette } from '../utils/palette';
-import { CIRCLE_X, CIRCLE_R, SQ_CX, SQ_W, SQ_H, S1_MGMT_DY, rowY } from '../layout';
+import {
+  SQ_CX,
+  SQ_W,
+  SQ_H,
+  IDENTITY,
+  layoutUnits,
+  boxBounds,
+  type Pt,
+  type UnitGlyph,
+} from '../layout';
+import {
+  createOpsWindow,
+  createMetaWindow,
+  buildHolon,
+  type HolonCollector,
+  type HolonView,
+} from './RecursionRenderer';
+
+const ALL_CHANNELS: ChannelVisibility = {
+  a: true,
+  b: true,
+  c: true,
+  d: true,
+  e: true,
+  f: true,
+  g: false,
+};
 
 function createUnitClickHandler(
   emit: (e: VsmEvent) => void,
@@ -20,14 +46,29 @@ function createUnitClickHandler(
 
 /**
  * Render all S1 units
+ *
+ * Unit geometry comes from `glyphs` (default: `layoutUnits(system, depth)`,
+ * see `layout/holon.ts`). When `recursion` is given with `depth >= 1`, every
+ * holon (unit with `children`) is drawn as a filled holon glyph: an op circle
+ * holding the child's S1 units and a rotated management frame holding the
+ * child metasystem, with the S3* / S2 markers in the gap between them —
+ * recursively, down `depth` levels.
+ *
+ * With a `holons` collector the interiors are left empty and every filled
+ * holon is registered there for viewport-driven building (level of detail,
+ * see `updateHolonDetail`); without one they are built right away.
  */
 export function renderUnitsLayer(
   layer: Konva.Layer,
   system: VsmSystem,
   emit: (e: VsmEvent) => void,
-  colors: Palette = COLORS
+  colors: Palette = COLORS,
+  recursion?: { depth?: number; channels: ChannelVisibility },
+  glyphs: UnitGlyph[] = layoutUnits(system, recursion?.depth ?? 0),
+  holons?: HolonCollector
 ): void {
   const n = system.s1.length;
+  const windowOptions = { channels: recursion?.channels ?? ALL_CHANNELS, colors };
 
   // Shared tooltip — shown on mgmt-box hover, added last so it renders above all units
   const tooltip = new Konva.Label({ listening: false, visible: false, opacity: 0.92 });
@@ -43,107 +84,164 @@ export function renderUnitsLayer(
   );
 
   for (let i = 0; i < n; i++) {
-    const y = rowY(i);
     const unit = system.s1[i];
+    const g = glyphs[i];
     const label = `1${String.fromCharCode(97 + i)}`; // 1a, 1b, 1c...
     const displayName = unit.name || label;
 
     const unitGroup = new Konva.Group({ name: `unit-${i}`, x: 0, y: 0 });
 
-    const my = y - S1_MGMT_DY; // mgmt square centre Y
     const isHolon = Boolean(unit.children);
+    // Filled holon (recursive mode): the child system replaces the name label
+    // and the [+] marker; circle and frame share the rotated holon axis.
+    const fill = g.fill;
     const borderSW = 2;
     const lineSW = 1.5;
 
-    // Diagonal connector: op circle centre → lower-left corner of mgmt square
+    // strokeScaleEnabled:false keeps outlines at constant screen width under
+    // zoom, so deeply nested S1 details stay crisp when zoomed in far
+    const crisp = { strokeScaleEnabled: false } as const;
+
+    // Connector between op circle and mgmt box, drawn under both: to the
+    // square's lower-left corner for a plain unit, along the holon axis to
+    // the frame centre for a filled holon.
+    const mgmtBounds = boxBounds(g.mgmt);
     unitGroup.add(
       new Konva.Line({
-        points: [CIRCLE_X, y, SQ_CX - SQ_W / 2, my + SQ_H / 2],
+        points: fill
+          ? [g.op.x, g.op.y, g.mgmt.x, g.mgmt.y]
+          : [g.op.x, g.op.y, mgmtBounds.x0, mgmtBounds.y1],
         stroke: colors.stroke,
         strokeWidth: lineSW,
         listening: false,
+        ...crisp,
       })
     );
 
-    // S1 operation circle
+    // S1 operation circle — drawn before the op window so the child's S1s
+    // show inside it
     const opCircle = new Konva.Circle({
-      x: CIRCLE_X,
-      y,
-      radius: CIRCLE_R,
+      x: g.op.x,
+      y: g.op.y,
+      radius: g.op.r,
       fill: colors.white,
       stroke: colors.stroke,
       strokeWidth: borderSW,
       name: `s1-op-${i}`,
+      ...crisp,
     });
     unitGroup.add(opCircle);
+    const opsWindow = fill ? createOpsWindow(unitGroup, fill) : undefined;
 
-    // S1 management square — positioned diagonally above the op circle
-    const mgmtSquare = new Konva.Rect({
-      x: SQ_CX - SQ_W / 2,
-      y: my - SQ_H / 2,
-      width: SQ_W,
-      height: SQ_H,
-      cornerRadius: 7,
+    // S1 management box — the upright square diagonally above the op circle,
+    // or the rotated frame on the holon axis for a filled holon
+    const mgmtBox = new Konva.Rect({
+      x: g.mgmt.x,
+      y: g.mgmt.y,
+      width: g.mgmt.w,
+      height: g.mgmt.h,
+      offsetX: g.mgmt.w / 2,
+      offsetY: g.mgmt.h / 2,
+      rotation: g.mgmt.rotation,
+      cornerRadius: fill ? 6 : 7,
       fill: colors.white,
       stroke: colors.stroke,
       strokeWidth: borderSW,
       name: `s1-mgmt-${i}`,
+      ...crisp,
     });
-    unitGroup.add(mgmtSquare);
+    unitGroup.add(mgmtBox);
 
-    // BPMN-style [+] marker for holons: a small square with a plus inside,
-    // horizontally centred, vertically at the bottom edge of the mgmt square
-    if (isHolon) {
-      const plusCx = SQ_CX;
-      const boxR = 8;
-      const plusCy = my + SQ_H / 2 - boxR - 2;
-      const plusR = 5;
-      const plusProps = { stroke: colors.label, strokeWidth: 1.6, listening: false };
-      unitGroup.add(
-        new Konva.Rect({
-          x: plusCx - boxR,
-          y: plusCy - boxR,
-          width: boxR * 2,
-          height: boxR * 2,
+    if (fill) {
+      // S3* ▽ and S2 △ markers in the gap between circle and frame
+      const marker = (pts: Pt[], color: string, stroke: string) =>
+        new Konva.Line({
+          points: pts.flatMap((p) => [p.x, p.y]),
+          closed: true,
+          fill: color,
+          stroke,
+          strokeWidth: 1,
+          ...crisp,
+        });
+      if (g.s3star) unitGroup.add(marker(g.s3star, colors.s3, '#c23a22'));
+      if (g.s2) unitGroup.add(marker(g.s2, colors.s2, '#d9a52f'));
+
+      const view: HolonView = {
+        glyph: g,
+        world: holons?.world ?? IDENTITY,
+        ops: opsWindow!,
+        meta: createMetaWindow(unitGroup, fill),
+        built: false,
+        shown: true,
+        children: [],
+      };
+      if (holons) holons.views.push(view);
+      else buildHolon(view, windowOptions, false);
+    }
+
+    if (!fill) {
+      const my = g.mgmt.y;
+
+      // BPMN-style [+] marker for holons: a small square with a plus inside,
+      // horizontally centred, vertically at the bottom edge of the mgmt square
+      if (isHolon) {
+        const plusCx = SQ_CX;
+        const boxR = 8;
+        const plusCy = my + SQ_H / 2 - boxR - 2;
+        const plusR = 5;
+        const plusProps = {
           stroke: colors.label,
           strokeWidth: 1.6,
           listening: false,
-        })
-      );
+          strokeScaleEnabled: false,
+        } as const;
+        unitGroup.add(
+          new Konva.Rect({
+            x: plusCx - boxR,
+            y: plusCy - boxR,
+            width: boxR * 2,
+            height: boxR * 2,
+            stroke: colors.label,
+            strokeWidth: 1.6,
+            listening: false,
+            strokeScaleEnabled: false,
+          })
+        );
+        unitGroup.add(
+          new Konva.Line({
+            points: [plusCx - plusR, plusCy, plusCx + plusR, plusCy],
+            ...plusProps,
+          })
+        );
+        unitGroup.add(
+          new Konva.Line({
+            points: [plusCx, plusCy - plusR, plusCx, plusCy + plusR],
+            ...plusProps,
+          })
+        );
+      }
+
+      // Label: centered in the box, word-wrapped, truncated with ellipsis if too long
+      // (height reduced to leave room for the [+] marker at the bottom)
       unitGroup.add(
-        new Konva.Line({
-          points: [plusCx - plusR, plusCy, plusCx + plusR, plusCy],
-          ...plusProps,
-        })
-      );
-      unitGroup.add(
-        new Konva.Line({
-          points: [plusCx, plusCy - plusR, plusCx, plusCy + plusR],
-          ...plusProps,
+        new Konva.Text({
+          x: SQ_CX - SQ_W / 2 + 4,
+          y: my - SQ_H / 2,
+          width: SQ_W - 8,
+          height: SQ_H - 12,
+          text: displayName,
+          fontSize: 10,
+          fontFamily: '-apple-system, system-ui, sans-serif',
+          fontStyle: 'bold',
+          fill: colors.label,
+          align: 'center',
+          verticalAlign: 'middle',
+          wrap: 'word',
+          ellipsis: true,
+          listening: false,
         })
       );
     }
-
-    // Label: centered in the box, word-wrapped, truncated with ellipsis if too long
-    // (height reduced to leave room for the [+] marker at the bottom)
-    unitGroup.add(
-      new Konva.Text({
-        x: SQ_CX - SQ_W / 2 + 4,
-        y: my - SQ_H / 2,
-        width: SQ_W - 8,
-        height: SQ_H - 12,
-        text: displayName,
-        fontSize: 10,
-        fontFamily: '-apple-system, system-ui, sans-serif',
-        fontStyle: 'bold',
-        fill: colors.label,
-        align: 'center',
-        verticalAlign: 'middle',
-        wrap: 'word',
-        ellipsis: true,
-        listening: false,
-      })
-    );
 
     unitGroup.on('click tap', createUnitClickHandler(emit, i, unit));
 
@@ -157,9 +255,9 @@ export function renderUnitsLayer(
 
     unitGroup.on('mouseenter', () => {
       opCircle.fill(colors.hover);
-      mgmtSquare.fill(colors.hover);
+      mgmtBox.fill(colors.hover);
       tooltip.getText().text(displayName);
-      tooltip.position({ x: SQ_CX + SQ_W / 2 + 6, y: my - SQ_H / 2 });
+      tooltip.position({ x: mgmtBounds.x1 + 6, y: mgmtBounds.y0 });
       tooltip.visible(true);
       layer.batchDraw();
       const stage = layer.getStage();
@@ -167,7 +265,7 @@ export function renderUnitsLayer(
     });
     unitGroup.on('mouseleave', () => {
       opCircle.fill(colors.white);
-      mgmtSquare.fill(colors.white);
+      mgmtBox.fill(colors.white);
       tooltip.visible(false);
       layer.batchDraw();
       const stage = layer.getStage();

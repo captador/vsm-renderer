@@ -90,3 +90,90 @@ export const MAX_ZOOM = 6;
 
 /** Minimum zoom scale factor. */
 export const MIN_ZOOM = 0.1;
+
+// ── Recursion ─────────────────────────────────────────────────────────────────
+
+/**
+ * Default number of recursion levels rendered inside each holon when
+ * `recursive` mode is on: the whole tree. The cost follows what is on
+ * screen, not the tree size — holon interiors are laid out and drawn only
+ * once they are large enough and near the viewport — and a system that
+ * contains itself is not expanded again, so no cap is needed. Set a number
+ * to show fewer levels.
+ */
+export const DEFAULT_RECURSION_DEPTH = Infinity;
+
+/**
+ * Vertical padding (child-canonical px) around the S5/S4/S3 bars inside the
+ * rotated management frame of a filled holon.
+ */
+export const MINI_FRAME_PAD = 12;
+
+/**
+ * Horizontal padding (child-canonical px) around the S5/S4/S3 bars inside the
+ * rotated management frame of a filled holon. Kept tight: the frame's width
+ * runs across the 45° holon axis, so a wide frame would reach into the
+ * neighbouring S1 rows.
+ */
+export const MINI_FRAME_PAD_X = 12;
+
+/**
+ * Rotation (degrees, clockwise) of a filled holon's axis: the management frame
+ * sits on the op circle's vertical rotated by this angle (up-right of the
+ * circle), and the child metasystem inside the frame runs along that axis
+ * (S5 at the far end, S3 next to the circle). The same angle at every
+ * recursion level.
+ */
+export const HOLON_ROTATION = 45;
+
+/** Radius of a filled holon's op circle (replaces `CIRCLE_R` in recursive mode). */
+export const HOLON_OPS_R = 44;
+
+/**
+ * Scale of the child metasystem inside a filled holon's management frame.
+ * Fixed, so every frame has the same size at every recursion level.
+ */
+export const HOLON_META_SCALE = 0.3;
+
+/** Gap along the holon axis between the op circle and the management frame. */
+export const HOLON_GAP = 10;
+
+/** Inset between the op circle outline and the child S1 units drawn inside it. */
+export const HOLON_OPS_INSET = 3;
+
+/** Base width of the S3* ▽ and S2 △ markers in a filled holon's circle–frame gap. */
+export const HOLON_TRIANGLE_W = 11;
+
+/** Height of the S3* ▽ and S2 △ markers in a filled holon's circle–frame gap. */
+export const HOLON_TRIANGLE_H = 10;
+
+/**
+ * Distance along the holon axis from the op-circle centre to the centres of
+ * the S3* / S2 markers — just past the circle edge, inside the gap.
+ */
+export const HOLON_TRIANGLE_AXIAL = 46;
+
+/**
+ * Sideways offset of the S3* / S2 markers from the holon axis: S3* on the
+ * left of the connector, S2 on the right, as in the one-level layout.
+ */
+export const HOLON_TRIANGLE_SIDE = 29;
+
+/**
+ * Level of detail: a filled holon's interior (child S1 units and child
+ * metasystem) is drawn only while its op circle is at least this many
+ * **device** pixels in radius on screen (CSS size × pixel ratio), so
+ * high-resolution screens show deeper levels at the same zoom. Smaller
+ * holons show as their outline (circle, frame, S2/S3* markers) only.
+ */
+export const HOLON_LOD_MIN_PX = 10;
+
+/**
+ * Numerically safe bounds used instead of `MIN_ZOOM`/`MAX_ZOOM` when
+ * `infiniteZoom` is on — effectively unbounded, but kept finite so canvas
+ * transforms never degenerate.
+ */
+export const MAX_INF_ZOOM = 1e9;
+
+/** Lower bound for `infiniteZoom` mode. */
+export const MIN_INF_ZOOM = 1e-9;

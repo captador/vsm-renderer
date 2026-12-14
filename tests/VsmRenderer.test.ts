@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { VsmRenderer } from '../src/VsmRenderer';
 import type { VsmSystem, VsmEvent, ChannelVisibility } from '../src/types';
-import { MAX_ZOOM, MIN_ZOOM, SPINE_X } from '../src/layout';
+import { MAX_ZOOM, MIN_ZOOM, SPINE_X, ENV_X, rowY } from '../src/layout';
 
 // ============================================================================
 // Konva mock
@@ -54,6 +54,9 @@ type MockGroupEntry = {
   destroyChildren: ReturnType<typeof vi.fn>;
 };
 const mockGroupRegistry: { groups: MockGroupEntry[] } = { groups: [] };
+
+// Options of every constructed Konva.Ellipse (selection highlights of env blobs)
+const mockEllipses: Array<Record<string, unknown>> = [];
 
 vi.mock('konva', () => {
   class Stage {
@@ -108,7 +111,9 @@ vi.mock('konva', () => {
   }
 
   class Ellipse {
-    constructor(_opts?: object) {}
+    constructor(opts?: object) {
+      mockEllipses.push((opts ?? {}) as Record<string, unknown>);
+    }
   }
 
   class Line {
@@ -234,6 +239,7 @@ const G = {
 
 beforeEach(() => {
   mockGroupRegistry.groups.length = 0;
+  mockEllipses.length = 0;
   Object.keys(mockStageHandlers).forEach((k) => delete mockStageHandlers[k]);
   vi.clearAllMocks();
   // Restore on() implementation since clearAllMocks resets it
@@ -900,6 +906,28 @@ describe('VsmRenderer', () => {
 
       mockGroupRegistry.groups[G.envBlobGroup0].fire('click');
       expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'click:env' }));
+    });
+
+    it('highlights a clicked sub-environment on the row it is drawn on (its S1 row, not its array position)', () => {
+      // env blobs listed in reverse S1 order: blob 0 maps to unit 1 → row 1
+      const system = makeSystem('root');
+      system.environments.reverse();
+      makeRenderer({ system });
+      mockEllipses.length = 0;
+
+      mockGroupRegistry.groups[G.envBlobGroup0].fire('click');
+      expect(mockEllipses.at(-1)).toMatchObject({ x: ENV_X, y: rowY(1) });
+    });
+
+    it('highlights a clicked unmapped env slice below all S1 rows, wherever it is listed', () => {
+      // unmapped slice listed first: drawn on row n (= 2), not row 0
+      const system = makeSystem('root');
+      system.environments.unshift({ id: 'slice', name: 'Slice' });
+      makeRenderer({ system });
+      mockEllipses.length = 0;
+
+      mockGroupRegistry.groups[G.envBlobGroup0].fire('click');
+      expect(mockEllipses.at(-1)).toMatchObject({ x: ENV_X, y: rowY(2) });
     });
 
     it('clicking the first S1 unit emits click:s1 with index 0', () => {

@@ -15,25 +15,28 @@ import {
   CANVAS_HEIGHT,
   MAX_ZOOM,
   MIN_ZOOM,
+  MAX_INF_ZOOM,
+  MIN_INF_ZOOM,
+  DEFAULT_RECURSION_DEPTH,
   rowY,
+  envRows,
   S5,
   S4,
   S3,
   S3STAR,
   S2,
-  CIRCLE_X,
-  CIRCLE_R,
-  SQ_CX,
-  SQ_W,
-  SQ_H,
-  S1_MGMT_DY,
   ENV_X,
   SPINE_X,
+  layoutUnits,
+  IDENTITY,
+  type UnitGlyph,
+  type Viewport,
 } from './layout';
 import { renderEnvironmentLayer } from './renderers/EnvironmentRenderer';
 import { renderChannelLayer } from './renderers/ChannelRenderer';
 import { renderMetasystemLayer } from './renderers/MetasystemRenderer';
 import { renderUnitsLayer } from './renderers/UnitsRenderer';
+import { updateHolonDetail, type HolonView } from './renderers/RecursionRenderer';
 import { renderTopLayer } from './renderers/TopLayerRenderer';
 
 // ============================================================================
@@ -90,6 +93,25 @@ export class VsmRenderer {
   private colors: Palette = COLORS;
   private controlButtons: HTMLButtonElement[] = [];
 
+  // Recursion rendering + infinite zoom state
+  private recursive: boolean;
+  private recursionDepth: number;
+  private infiniteZoom: boolean;
+  /** True when infiniteZoom was switched on automatically by recursive mode. */
+  private infiniteZoomAuto: boolean;
+
+  /**
+   * Geometry of the current S1 units (plain or filled-holon glyphs), from the
+   * last render — shared by the layer renderers and the selection highlight.
+   */
+  private unitGlyphs: UnitGlyph[] = [];
+
+  /**
+   * Top-level filled holons (recursive mode). Their interiors are built on
+   * demand for the current viewport — see {@link refreshHolonDetail}.
+   */
+  private holonViews: HolonView[] = [];
+
   // Drill-down breadcrumb stack (ancestor systems, outermost first)
   private _path: VsmSystem[] = [];
 
@@ -145,6 +167,12 @@ export class VsmRenderer {
     this.onEvent = options.onEvent;
     this.theme = options.theme ?? 'light';
     this.colors = getColors(this.theme);
+    this.recursive = options.recursive ?? false;
+    this.recursionDepth = options.recursionDepth ?? DEFAULT_RECURSION_DEPTH;
+    // Recursive mode needs unbounded zoom to reach deep nesting levels, so
+    // it enables infiniteZoom unless the option was given explicitly.
+    this.infiniteZoom = options.infiniteZoom ?? this.recursive;
+    this.infiniteZoomAuto = options.infiniteZoom === undefined && this.recursive;
 
     // Create stage
     this.createStage(options.container);
@@ -295,7 +323,15 @@ export class VsmRenderer {
    * ```
    */
   setChannels(channels: Partial<ChannelVisibility>): void {
+    const prevC = this.channels.c;
     this.channels = { ...this.channels, ...channels };
+
+    // Holon interiors draw their own channel c — rebuild them (only the
+    // visible ones are built) so every level follows the toggle
+    if (this.recursive && this.channels.c !== prevC) {
+      this.render();
+      return;
+    }
 
     // Update channel group visibility
     for (const channel of ['a', 'b', 'c', 'd', 'e', 'f', 'g'] as ChannelId[]) {
@@ -321,6 +357,80 @@ export class VsmRenderer {
     this.render();
     this.refreshSystemLabel();
     this.applyControlsTheme();
+  }
+
+  /**
+   * Toggle recursive rendering: show all recursion levels at once inside
+   * every holon, instead of only via drill-down. When on, each holon's op
+   * circle holds its child S1 units (recursively, up to
+   * {@link setRecursionDepth}) and its management box — rotated 45° on the
+   * circle's axis — holds the child metasystem, with S3* and S2 markers in
+   * the gap between them. Every level uses the same holon shape. Interiors
+   * are built for the current viewport only — those large enough in device
+   * pixels (`HOLON_LOD_MIN_PX`) and near the screen — and update as you zoom
+   * and pan. Re-renders the diagram. Drill-down/up navigation keeps working
+   * in this mode. Default `false`.
+   *
+   * Enabling recursive mode also switches on infinite zoom (see
+   * {@link setInfiniteZoom}) — deep nesting levels are sub-pixel at the
+   * default `MAX_ZOOM` clamp and unreachable otherwise. Disabling recursive
+   * mode restores the clamp, unless infinite zoom was enabled explicitly.
+   *
+   * @param recursive - `true` to show all recursion levels at once.
+   *
+   * @example
+   * ```typescript
+   * renderer.setRecursive(true);  // fractal view of the whole hierarchy
+   * renderer.setRecursive(false); // back to drill-down-only
+   * ```
+   */
+  setRecursive(recursive: boolean): void {
+    const wasRecursive = this.recursive;
+    this.recursive = recursive;
+    // Enabling recursive mode turns on infinite zoom (deep nesting levels
+    // are sub-pixel otherwise); disabling it restores the default clamp
+    // unless infiniteZoom was set explicitly via setInfiniteZoom/options.
+    if (recursive && !wasRecursive && !this.infiniteZoom) {
+      this.infiniteZoom = true;
+      this.infiniteZoomAuto = true;
+    } else if (!recursive && wasRecursive && this.infiniteZoomAuto) {
+      this.infiniteZoom = false;
+      this.infiniteZoomAuto = false;
+      this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom));
+    }
+    this.render();
+  }
+
+  /**
+   * Set how many recursion levels are rendered inside each holon when
+   * recursive mode is on. Default `Infinity` (the whole tree — levels are laid
+   * out and drawn only as they become visible); pass a number to show fewer
+   * levels. Re-renders the diagram (only has a visible effect while recursive
+   * mode is on).
+   *
+   * @param depth - Number of nested levels to render (>= 1), or `Infinity`.
+   */
+  setRecursionDepth(depth: number): void {
+    this.recursionDepth = depth;
+    this.render();
+  }
+
+  /**
+   * Toggle infinite zoom. When on, {@link zoomIn} / {@link zoomOut} and the
+   * mouse wheel are no longer clamped to `MIN_ZOOM`/`MAX_ZOOM` — zoom is
+   * effectively unbounded (kept only within a numerically safe range), so
+   * deeply nested recursion levels can be reached by zooming in. When
+   * turned off, the current zoom is clamped back into the default range.
+   *
+   * @param infinite - `true` for unbounded zoom.
+   */
+  setInfiniteZoom(infinite: boolean): void {
+    this.infiniteZoom = infinite;
+    this.infiniteZoomAuto = false; // an explicit call always wins over the recursive-mode default
+    if (!infinite) {
+      this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom));
+    }
+    this.updateTransform();
   }
 
   /**
@@ -405,22 +515,26 @@ export class VsmRenderer {
   }
 
   /**
-   * Scale the canvas up. Clamped to `MAX_ZOOM` (6×).
+   * Scale the canvas up. Clamped to `MAX_ZOOM` (6×), unless
+   * {@link setInfiniteZoom} is on — then effectively unbounded.
    *
    * @param factor - Zoom multiplier applied to the current scale. Default `1.4`.
    */
   zoomIn(factor: number = 1.4): void {
-    this.zoom = Math.min(MAX_ZOOM, this.zoom * factor);
+    const max = this.infiniteZoom ? MAX_INF_ZOOM : MAX_ZOOM;
+    this.zoom = Math.min(max, this.zoom * factor);
     this.updateTransform();
   }
 
   /**
-   * Scale the canvas down. Clamped to `MIN_ZOOM` (0.1×).
+   * Scale the canvas down. Clamped to `MIN_ZOOM` (0.1×), unless
+   * {@link setInfiniteZoom} is on — then effectively unbounded.
    *
    * @param factor - Zoom divisor applied to the current scale. Default `1.4`.
    */
   zoomOut(factor: number = 1.4): void {
-    this.zoom = Math.max(MIN_ZOOM, this.zoom / factor);
+    const min = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;
+    this.zoom = Math.max(min, this.zoom / factor);
     this.updateTransform();
   }
 
@@ -469,11 +583,35 @@ export class VsmRenderer {
     const n = this.system.s1.length;
     if (n === 0) return;
 
+    // Unit geometry for this render: one pure layout pass over the system
+    // tree (filled holons in recursive mode), shared by all layers and by the
+    // selection highlight
+    const recursion = this.recursive
+      ? { depth: this.recursionDepth, channels: this.channels }
+      : undefined;
+    this.unitGlyphs = layoutUnits(this.system, recursion?.depth ?? 0);
+    this.holonViews = [];
+
     // Render each layer using component renderers
-    renderEnvironmentLayer(this.layers.env, this.system, (e) => this.emitEvent(e), this.colors);
+    renderEnvironmentLayer(
+      this.layers.env,
+      this.system,
+      (e) => this.emitEvent(e),
+      this.colors,
+      this.unitGlyphs
+    );
     this.renderChannelsLayer();
     renderMetasystemLayer(this.layers.meta, this.system, (e) => this.emitEvent(e), this.colors);
-    renderUnitsLayer(this.layers.units, this.system, (e) => this.emitEvent(e), this.colors);
+    renderUnitsLayer(
+      this.layers.units,
+      this.system,
+      (e) => this.emitEvent(e),
+      this.colors,
+      recursion,
+      this.unitGlyphs,
+      // holon interiors are built per viewport by refreshHolonDetail()
+      { views: this.holonViews, world: IDENTITY }
+    );
     renderTopLayer(this.layers.top, this.colors);
 
     // Draw all layers
@@ -497,7 +635,8 @@ export class VsmRenderer {
       this.layers.channels,
       this.system,
       this.channels,
-      this.colors
+      this.colors,
+      this.unitGlyphs
     );
 
     // Update our channel group references
@@ -521,7 +660,41 @@ export class VsmRenderer {
   private updateTransform(): void {
     this.stage.scale({ x: this.zoom, y: this.zoom });
     this.stage.position({ x: this.panX, y: this.panY });
+    this.refreshHolonDetail();
     this.stage.batchDraw();
+  }
+
+  /**
+   * Level of detail for recursive mode: build and show the interiors of the
+   * filled holons that are large enough on the physical screen (device
+   * pixels, so the pixel ratio counts) and near the viewport; hide or free
+   * the others. Called on every zoom, pan, resize and render.
+   */
+  private refreshHolonDetail(): void {
+    if (this.holonViews.length === 0) return;
+    updateHolonDetail(this.holonViews, this.viewport(), {
+      channels: this.channels,
+      colors: this.colors,
+    });
+  }
+
+  /** Current stage transform, size and canvas pixel ratio. */
+  private viewport(): Viewport {
+    const canvas = (
+      this.layers.units as { getCanvas?: () => { getPixelRatio?: () => number } }
+    ).getCanvas?.();
+    const pixelRatio =
+      canvas?.getPixelRatio?.() ||
+      (typeof window !== 'undefined' ? window.devicePixelRatio : 0) ||
+      1;
+    return {
+      zoom: this.stage.scaleX(),
+      x: this.stage.x(),
+      y: this.stage.y(),
+      width: this.width,
+      height: this.height,
+      pixelRatio,
+    };
   }
 
   // ==========================================================================
@@ -628,16 +801,35 @@ export class VsmRenderer {
         this.applySelection([selPoly([S2.cx - 30, S2.botY, S2.cx + 30, S2.botY, S2.cx, S2.topY])]);
         break;
       case 'click:s1': {
-        const y = rowY(event.index);
-        const my = y - S1_MGMT_DY;
+        // Outline exactly what was drawn: plain unit or filled holon glyph
+        const g = this.unitGlyphs[event.index];
+        if (!g) break;
+        const m = g.mgmt;
         this.applySelection([
-          selCircle(CIRCLE_X, y, CIRCLE_R),
-          selRect(SQ_CX - SQ_W / 2, my - SQ_H / 2, SQ_W, SQ_H),
+          selCircle(g.op.x, g.op.y, g.op.r),
+          new Konva.Rect({
+            x: m.x,
+            y: m.y,
+            width: m.w + P * 2,
+            height: m.h + P * 2,
+            offsetX: m.w / 2 + P,
+            offsetY: m.h / 2 + P,
+            rotation: m.rotation,
+            cornerRadius: (g.fill ? 6 : 7) + P,
+            stroke: STROKE,
+            strokeWidth: SW,
+            dash: DASH,
+            listening: false,
+          }),
         ]);
         break;
       }
       case 'click:env': {
-        const y = rowY(event.index);
+        // event.index is the blob's position in system.environments; the
+        // blob is drawn on the row of the S1 unit it maps to (s1Id), or below
+        // all S1 rows when unmapped — highlight it where it is drawn
+        const row = envRows(this.system)[event.index] ?? event.index;
+        const y = rowY(row);
         this.applySelection([
           new Konva.Ellipse({
             x: ENV_X,
@@ -835,8 +1027,10 @@ export class VsmRenderer {
       const direction = e.evt.deltaY > 0 ? -1 : 1;
       const newScale = oldScale * (1 + direction * 0.1);
 
-      // Clamp scale
-      if (newScale < MIN_ZOOM || newScale > MAX_ZOOM) return;
+      // Clamp scale (effectively unbounded when infiniteZoom is on)
+      const minZoom = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;
+      const maxZoom = this.infiniteZoom ? MAX_INF_ZOOM : MAX_ZOOM;
+      if (newScale < minZoom || newScale > maxZoom) return;
 
       // Zoom around pointer
       const mousePointTo = {
@@ -852,6 +1046,12 @@ export class VsmRenderer {
       };
 
       stage.position(newPos);
+      // Sync internal zoom/pan state so zoomIn/zoomOut buttons, fitView and
+      // resize() compose with wheel zoom instead of resetting to this.zoom
+      this.zoom = stage.scaleX();
+      this.panX = stage.x();
+      this.panY = stage.y();
+      this.refreshHolonDetail();
       stage.batchDraw();
     });
 
@@ -859,8 +1059,16 @@ export class VsmRenderer {
       stage.container().style.cursor = 'grabbing';
     });
 
+    // Panning brings holons into view — build their interiors as they come
+    stage.on('dragmove', () => this.refreshHolonDetail());
+
     stage.on('dragend', () => {
       stage.container().style.cursor = 'grab';
+      // Sync internal pan state so the zoom buttons continue from here
+      // instead of jumping back to the pre-drag position
+      this.panX = stage.x();
+      this.panY = stage.y();
+      this.refreshHolonDetail();
     });
 
     // Click on empty canvas — shape click/tap handlers don't set cancelBubble,
