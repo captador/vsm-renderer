@@ -5,6 +5,7 @@
 export * from './constants';
 export * from './rows';
 export * from './holon';
+export * from './lod';
 
 import { rowY } from './rows';
 

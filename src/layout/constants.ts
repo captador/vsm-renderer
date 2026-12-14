@@ -138,6 +138,33 @@ export const HOLON_GAP = 10;
 /** Inset between the op circle outline and the child S1 units drawn inside it. */
 export const HOLON_OPS_INSET = 3;
 
+/** Base width of the S3* ▽ and S2 △ markers in a filled holon's circle–frame gap. */
+export const HOLON_TRIANGLE_W = 11;
+
+/** Height of the S3* ▽ and S2 △ markers in a filled holon's circle–frame gap. */
+export const HOLON_TRIANGLE_H = 10;
+
+/**
+ * Distance along the holon axis from the op-circle centre to the centres of
+ * the S3* / S2 markers — just past the circle edge, inside the gap.
+ */
+export const HOLON_TRIANGLE_AXIAL = 46;
+
+/**
+ * Sideways offset of the S3* / S2 markers from the holon axis: S3* on the
+ * left of the connector, S2 on the right, as in the one-level layout.
+ */
+export const HOLON_TRIANGLE_SIDE = 29;
+
+/**
+ * Level of detail: a filled holon's interior (child S1 units and child
+ * metasystem) is drawn only while its op circle is at least this many
+ * **device** pixels in radius on screen (CSS size × pixel ratio), so
+ * high-resolution screens show deeper levels at the same zoom. Smaller
+ * holons show as their outline (circle, frame, S2/S3* markers) only.
+ */
+export const HOLON_LOD_MIN_PX = 10;
+
 /**
  * Numerically safe bounds used instead of `MIN_ZOOM`/`MAX_ZOOM` when
  * `infiniteZoom` is on — effectively unbounded, but kept finite so canvas

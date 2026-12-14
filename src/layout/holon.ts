@@ -13,9 +13,11 @@
  * - A *filled holon* glyph (recursive mode) has the same shape at every level:
  *   an op circle of radius HOLON_OPS_R and a management frame rotated by
  *   HOLON_ROTATION, centred on the circle's rotated vertical — the circle and
- *   the frame share one axis. The frame shows the child metasystem (along the
- *   axis, S3 next to the circle); the circle shows the child's own S1 glyphs,
- *   laid out by this same function one level deeper.
+ *   the frame share one axis — plus the S3* ▽ and S2 △ markers in the gap
+ *   between them (S3* left of the axis, S2 right, as in the one-level
+ *   layout). The frame shows the child metasystem (along the axis, S3 next to
+ *   the circle); the circle shows the child's own S1 glyphs, laid out by this
+ *   same function one level deeper.
  *
  * Child content is mapped into its window by a similarity transform
  * (`Similarity`, Konva group attributes), so nested levels compose by
@@ -39,6 +41,10 @@ import {
   HOLON_META_SCALE,
   HOLON_GAP,
   HOLON_OPS_INSET,
+  HOLON_TRIANGLE_W,
+  HOLON_TRIANGLE_H,
+  HOLON_TRIANGLE_AXIAL,
+  HOLON_TRIANGLE_SIDE,
 } from './constants';
 import { rowY } from './rows';
 
@@ -103,6 +109,10 @@ export interface UnitGlyph {
   mgmt: BoxGeom;
   /** Present when the unit is a holon filled with its child system. */
   fill?: HolonFill;
+  /** S3* ▽ marker in the circle–frame gap (filled holons only), 3 vertices. */
+  s3star?: Pt[];
+  /** S2 △ marker in the circle–frame gap (filled holons only), 3 vertices. */
+  s2?: Pt[];
 }
 
 // ── Holon glyph constants (derived) ───────────────────────────────────────────
@@ -145,6 +155,22 @@ export function rotate(p: Pt, deg: number): Pt {
 export function applySimilarity(t: Similarity, p: Pt): Pt {
   const r = rotate({ x: (p.x - t.offsetX) * t.scale, y: (p.y - t.offsetY) * t.scale }, t.rotation);
   return { x: t.x + r.x, y: t.y + r.y };
+}
+
+/** The identity similarity (top-level diagram coordinates). */
+export const IDENTITY: Similarity = { x: 0, y: 0, rotation: 0, scale: 1, offsetX: 0, offsetY: 0 };
+
+/** `outer ∘ inner`: maps p to `outer(inner(p))` (e.g. window transforms down the levels). */
+export function composeSimilarity(outer: Similarity, inner: Similarity): Similarity {
+  const origin = applySimilarity(outer, applySimilarity(inner, { x: 0, y: 0 }));
+  return {
+    x: origin.x,
+    y: origin.y,
+    rotation: outer.rotation + inner.rotation,
+    scale: outer.scale * inner.scale,
+    offsetX: 0,
+    offsetY: 0,
+  };
 }
 
 /** The four corners of a (rotated) box, clockwise from top-left. */
@@ -233,7 +259,7 @@ export function enclosingCircle(points: Pt[]): CircleGeom {
 const OUTLINE_MARGIN = 1.5;
 const CIRCLE_SAMPLES = 32;
 
-/** Outline points of a glyph (circle polygon circumscribing the op circle + box corners). */
+/** Outline points of a glyph (circle polygon circumscribing the op circle, box and marker corners). */
 export function glyphOutline(g: UnitGlyph): Pt[] {
   // Circumscribed polygon: vertices at r / cos(π/n) so the polygon contains the circle
   const rr = (g.op.r + OUTLINE_MARGIN) / Math.cos(Math.PI / CIRCLE_SAMPLES);
@@ -243,7 +269,7 @@ export function glyphOutline(g: UnitGlyph): Pt[] {
     pts.push({ x: g.op.x + rr * Math.cos(a), y: g.op.y + rr * Math.sin(a) });
   }
   const m = { ...g.mgmt, w: g.mgmt.w + 2 * OUTLINE_MARGIN, h: g.mgmt.h + 2 * OUTLINE_MARGIN };
-  return pts.concat(boxCorners(m));
+  return pts.concat(boxCorners(m), g.s3star ?? [], g.s2 ?? []);
 }
 
 // ── Glyph layout (pure, recursive) ────────────────────────────────────────────
@@ -308,5 +334,32 @@ function holonGlyph(y: number, child: VsmSystem, units: UnitGlyph[]): UnitGlyph 
     offsetY: META_BOX.y + META_BOX.height / 2,
   };
 
-  return { op, mgmt, fill: { child, units, ops, opsClip, meta, metaClip: { ...META_CLIP } } };
+  return {
+    op,
+    mgmt,
+    fill: { child, units, ops, opsClip, meta, metaClip: { ...META_CLIP } },
+    ...holonMarkers(op),
+  };
+}
+
+/**
+ * S3* ▽ and S2 △ markers in the circle–frame gap, in the frame's rotated
+ * orientation: S3* left of the axis with its tip toward the circle (towards
+ * the operations it audits), S2 right of the axis with its tip toward the
+ * frame — like the one-level triangles between S3 and the S1 column.
+ */
+function holonMarkers(op: CircleGeom): { s3star: Pt[]; s2: Pt[] } {
+  // frame-local axes: x across the axis (right), y along it toward the circle
+  const local = (cx: number, cy: number, lx: number, ly: number): Pt => {
+    const r = rotate({ x: cx + lx, y: cy + ly }, HOLON_ROTATION);
+    return { x: op.x + r.x, y: op.y + r.y };
+  };
+  const w = HOLON_TRIANGLE_W / 2;
+  const h = HOLON_TRIANGLE_H / 2;
+  const a = -HOLON_TRIANGLE_AXIAL; // toward the frame = −y in frame-local coords
+  const side = HOLON_TRIANGLE_SIDE;
+  return {
+    s3star: [local(-side, a, -w, -h), local(-side, a, w, -h), local(-side, a, 0, h)],
+    s2: [local(side, a, -w, h), local(side, a, w, h), local(side, a, 0, -h)],
+  };
 }

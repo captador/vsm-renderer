@@ -28,12 +28,15 @@ import {
   ENV_X,
   SPINE_X,
   layoutUnits,
+  IDENTITY,
   type UnitGlyph,
+  type Viewport,
 } from './layout';
 import { renderEnvironmentLayer } from './renderers/EnvironmentRenderer';
 import { renderChannelLayer } from './renderers/ChannelRenderer';
 import { renderMetasystemLayer } from './renderers/MetasystemRenderer';
 import { renderUnitsLayer } from './renderers/UnitsRenderer';
+import { updateHolonDetail, type HolonView } from './renderers/RecursionRenderer';
 import { renderTopLayer } from './renderers/TopLayerRenderer';
 
 // ============================================================================
@@ -102,6 +105,12 @@ export class VsmRenderer {
    * last render — shared by the layer renderers and the selection highlight.
    */
   private unitGlyphs: UnitGlyph[] = [];
+
+  /**
+   * Top-level filled holons (recursive mode). Their interiors are built on
+   * demand for the current viewport — see {@link refreshHolonDetail}.
+   */
+  private holonViews: HolonView[] = [];
 
   // Drill-down breadcrumb stack (ancestor systems, outermost first)
   private _path: VsmSystem[] = [];
@@ -314,7 +323,15 @@ export class VsmRenderer {
    * ```
    */
   setChannels(channels: Partial<ChannelVisibility>): void {
+    const prevC = this.channels.c;
     this.channels = { ...this.channels, ...channels };
+
+    // Holon interiors draw their own channel c — rebuild them (only the
+    // visible ones are built) so every level follows the toggle
+    if (this.recursive && this.channels.c !== prevC) {
+      this.render();
+      return;
+    }
 
     // Update channel group visibility
     for (const channel of ['a', 'b', 'c', 'd', 'e', 'f', 'g'] as ChannelId[]) {
@@ -347,9 +364,12 @@ export class VsmRenderer {
    * every holon, instead of only via drill-down. When on, each holon's op
    * circle holds its child S1 units (recursively, up to
    * {@link setRecursionDepth}) and its management box — rotated 45° on the
-   * circle's axis — holds the child metasystem. Every level uses the same
-   * holon shape. Re-renders the diagram. Drill-down/up navigation keeps
-   * working in this mode. Default `false`.
+   * circle's axis — holds the child metasystem, with S3* and S2 markers in
+   * the gap between them. Every level uses the same holon shape. Interiors
+   * are built for the current viewport only — those large enough in device
+   * pixels (`HOLON_LOD_MIN_PX`) and near the screen — and update as you zoom
+   * and pan. Re-renders the diagram. Drill-down/up navigation keeps working
+   * in this mode. Default `false`.
    *
    * Enabling recursive mode also switches on infinite zoom (see
    * {@link setInfiniteZoom}) — deep nesting levels are sub-pixel at the
@@ -569,6 +589,7 @@ export class VsmRenderer {
       ? { depth: this.recursionDepth, channels: this.channels }
       : undefined;
     this.unitGlyphs = layoutUnits(this.system, recursion?.depth ?? 0);
+    this.holonViews = [];
 
     // Render each layer using component renderers
     renderEnvironmentLayer(
@@ -586,7 +607,9 @@ export class VsmRenderer {
       (e) => this.emitEvent(e),
       this.colors,
       recursion,
-      this.unitGlyphs
+      this.unitGlyphs,
+      // holon interiors are built per viewport by refreshHolonDetail()
+      { views: this.holonViews, world: IDENTITY }
     );
     renderTopLayer(this.layers.top, this.colors);
 
@@ -636,7 +659,41 @@ export class VsmRenderer {
   private updateTransform(): void {
     this.stage.scale({ x: this.zoom, y: this.zoom });
     this.stage.position({ x: this.panX, y: this.panY });
+    this.refreshHolonDetail();
     this.stage.batchDraw();
+  }
+
+  /**
+   * Level of detail for recursive mode: build and show the interiors of the
+   * filled holons that are large enough on the physical screen (device
+   * pixels, so the pixel ratio counts) and near the viewport; hide or free
+   * the others. Called on every zoom, pan, resize and render.
+   */
+  private refreshHolonDetail(): void {
+    if (this.holonViews.length === 0) return;
+    updateHolonDetail(this.holonViews, this.viewport(), {
+      channels: this.channels,
+      colors: this.colors,
+    });
+  }
+
+  /** Current stage transform, size and canvas pixel ratio. */
+  private viewport(): Viewport {
+    const canvas = (
+      this.layers.units as { getCanvas?: () => { getPixelRatio?: () => number } }
+    ).getCanvas?.();
+    const pixelRatio =
+      canvas?.getPixelRatio?.() ||
+      (typeof window !== 'undefined' ? window.devicePixelRatio : 0) ||
+      1;
+    return {
+      zoom: this.stage.scaleX(),
+      x: this.stage.x(),
+      y: this.stage.y(),
+      width: this.width,
+      height: this.height,
+      pixelRatio,
+    };
   }
 
   // ==========================================================================
@@ -993,6 +1050,7 @@ export class VsmRenderer {
       this.zoom = stage.scaleX();
       this.panX = stage.x();
       this.panY = stage.y();
+      this.refreshHolonDetail();
       stage.batchDraw();
     });
 
@@ -1000,8 +1058,16 @@ export class VsmRenderer {
       stage.container().style.cursor = 'grabbing';
     });
 
+    // Panning brings holons into view — build their interiors as they come
+    stage.on('dragmove', () => this.refreshHolonDetail());
+
     stage.on('dragend', () => {
       stage.container().style.cursor = 'grab';
+      // Sync internal pan state so the zoom buttons continue from here
+      // instead of jumping back to the pre-drag position
+      this.panX = stage.x();
+      this.panY = stage.y();
+      this.refreshHolonDetail();
     });
 
     // Click on empty canvas — shape click/tap handlers don't set cancelBubble,

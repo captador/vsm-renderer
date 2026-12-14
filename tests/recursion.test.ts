@@ -19,7 +19,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { VsmRenderer } from '../src/VsmRenderer';
 import { renderUnitsLayer } from '../src/renderers/UnitsRenderer';
-import { renderOpsWindow, renderMetaWindow } from '../src/renderers/RecursionRenderer';
+import {
+  createOpsWindow,
+  createMetaWindow,
+  buildHolon,
+  updateHolonDetail,
+  type HolonView,
+} from '../src/renderers/RecursionRenderer';
 import { renderEnvironmentLayer } from '../src/renderers/EnvironmentRenderer';
 import { renderChannelLayer } from '../src/renderers/ChannelRenderer';
 import type { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../src/types';
@@ -41,12 +47,19 @@ import {
   S3,
   S2,
   S3STAR,
+  CMD_L,
+  CMD_R,
   ROW_0,
   HOLON_ROTATION,
   HOLON_OPS_R,
   HOLON_META_SCALE,
   HOLON_GAP,
   HOLON_OPS_INSET,
+  HOLON_LOD_MIN_PX,
+  HOLON_TRIANGLE_W,
+  HOLON_TRIANGLE_H,
+  HOLON_TRIANGLE_AXIAL,
+  HOLON_TRIANGLE_SIDE,
   HOLON_AXIS_D,
   HOLON_FRAME_W,
   HOLON_FRAME_H,
@@ -56,6 +69,12 @@ import {
   layoutUnit,
   plainGlyph,
   applySimilarity,
+  composeSimilarity,
+  holonDetail,
+  holonOnScreen,
+  holonRadiusPx,
+  IDENTITY,
+  type Viewport,
   rotate,
   boxCorners,
   boxBounds,
@@ -79,6 +98,8 @@ const mockStageHandlers: Record<string, Function> = {};
 // Current mock stage scale — scale() writes it, scaleX() reads it, so the
 // wheel handler's internal-state sync (this.zoom = stage.scaleX()) works
 let mockScale = 1;
+// Current mock stage position — position() writes it, x()/y() read it
+let mockPos = { x: 0, y: 0 };
 
 const mockStage = {
   draggable: vi.fn(),
@@ -314,6 +335,12 @@ beforeEach(() => {
     if (v && typeof v.x === 'number') mockScale = v.x;
   });
   mockStage.scaleX.mockImplementation(() => mockScale);
+  mockPos = { x: 0, y: 0 };
+  mockStage.position.mockImplementation((v?: { x: number; y: number }) => {
+    if (v) mockPos = { x: v.x, y: v.y };
+  });
+  mockStage.x.mockImplementation(() => mockPos.x);
+  mockStage.y.mockImplementation(() => mockPos.y);
   mockStage.getPointerPosition.mockReturnValue({ x: 100, y: 100 });
   mockStage.container.mockReturnValue(mockContainerEl);
 });
@@ -348,6 +375,49 @@ function boxesSeparated(a: BoxGeom, b: BoxGeom): boolean {
 function offAxis(p: Pt, a: Pt, d: Pt): number {
   return Math.abs((p.x - a.x) * d.y - (p.y - a.y) * d.x);
 }
+
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+/** Gap between two convex polygons; negative when they overlap (SAT). */
+function polyGap(P: Pt[], Q: Pt[]): number {
+  const axes = [P, Q].flatMap((poly) =>
+    poly.map((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      return { x: a.y - b.y, y: b.x - a.x };
+    })
+  );
+  const separated = axes.some((ax) => {
+    const pa = P.map((p) => p.x * ax.x + p.y * ax.y);
+    const pb = Q.map((p) => p.x * ax.x + p.y * ax.y);
+    return Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa);
+  });
+  if (!separated) return -1;
+  const edgeDist = (pts: Pt[], poly: Pt[]) =>
+    Math.min(...pts.flatMap((p) => poly.map((a, i) => segDist(p, a, poly[(i + 1) % poly.length]))));
+  return Math.min(edgeDist(P, Q), edgeDist(Q, P));
+}
+
+/** Gap between a convex polygon and a circle; negative when they overlap. */
+function polyCircleGap(P: Pt[], c: CircleGeom): number {
+  const inside = P.every((a, i) => {
+    const b = P[(i + 1) % P.length];
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) >= 0;
+  });
+  if (inside) return -1;
+  return Math.min(...P.map((a, i) => segDist(c, a, P[(i + 1) % P.length]))) - c.r;
+}
+
+const rectPoly = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
+  { x: x0, y: y0 },
+  { x: x1, y: y0 },
+  { x: x1, y: y1 },
+  { x: x0, y: y1 },
+];
 
 /** Unit vector of the holon axis (circle → frame). */
 const AXIS = rotate({ x: 0, y: -1 }, HOLON_ROTATION);
@@ -522,6 +592,94 @@ describe('layoutUnits() — filled holon glyph', () => {
   });
 });
 
+describe('layoutUnits() — S3* / S2 markers in the circle–frame gap', () => {
+  const across = rotate({ x: 1, y: 0 }, HOLON_ROTATION); // right of the axis
+  const mid = (a: Pt, b: Pt) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  /** Centre of a marker's bounding box in frame orientation: halfway base-mid → tip. */
+  const markerCentre = (t: Pt[]) => mid(mid(t[0], t[1]), t[2]);
+
+  it('only filled holons get markers', () => {
+    expect(plainGlyph(ROW_0).s3star).toBeUndefined();
+    expect(plainGlyph(ROW_0).s2).toBeUndefined();
+    const [g] = layoutUnits(makeChain(2), 2);
+    expect(g.s3star).toHaveLength(3);
+    expect(g.s2).toHaveLength(3);
+  });
+
+  it('S3* sits left of the axis pointing at the circle, S2 right of it pointing at the frame', () => {
+    const [g] = layoutUnits(makeChain(2), 2);
+    const C = { x: g.op.x, y: g.op.y };
+    for (const [tri, side] of [
+      [g.s3star!, -1],
+      [g.s2!, 1],
+    ] as const) {
+      const c = markerCentre(tri);
+      const rel = { x: c.x - C.x, y: c.y - C.y };
+      expect(rel.x * AXIS.x + rel.y * AXIS.y).toBeCloseTo(HOLON_TRIANGLE_AXIAL, 9);
+      expect(rel.x * across.x + rel.y * across.y).toBeCloseTo(side * HOLON_TRIANGLE_SIDE, 9);
+      // size in frame orientation
+      expect(Math.hypot(tri[1].x - tri[0].x, tri[1].y - tri[0].y)).toBeCloseTo(HOLON_TRIANGLE_W, 9);
+      expect(
+        Math.hypot(markerCentre(tri).x - tri[2].x, markerCentre(tri).y - tri[2].y)
+      ).toBeCloseTo(HOLON_TRIANGLE_H / 2, 9);
+    }
+    const dist = (p: Pt) => Math.hypot(p.x - C.x, p.y - C.y);
+    const s3base = mid(g.s3star![0], g.s3star![1]);
+    const s2base = mid(g.s2![0], g.s2![1]);
+    expect(dist(g.s3star![2])).toBeLessThan(dist(s3base)); // ▽ tip toward the operations
+    expect(dist(g.s2![2])).toBeGreaterThan(dist(s2base)); // △ tip toward the management
+  });
+
+  it('markers count as part of the glyph outline (so a parent circle fits them)', () => {
+    const [g] = layoutUnits(makeChain(2), 2);
+    const outline = glyphOutline(g);
+    for (const p of [...g.s3star!, ...g.s2!]) expect(outline).toContainEqual(p);
+  });
+
+  it('markers clear their own glyph, the neighbouring rows and the parent channels', () => {
+    const glyphs = layoutUnits(
+      makeSystem('col', [
+        makeUnit('a', makeChain(2)),
+        makeUnit('b', makeChain(2)),
+        makeUnit('c', makeChain(2)),
+      ]),
+      3
+    );
+    const MIN_GAP = 2.5;
+    const g = glyphs[1];
+    const y = g.op.y;
+    const obstacles: Array<{ what: string; gap: (t: Pt[]) => number }> = [
+      { what: 'own circle', gap: (t) => polyCircleGap(t, g.op) },
+      { what: 'own frame', gap: (t) => polyGap(t, boxCorners(g.mgmt)) },
+      {
+        what: 'connector',
+        gap: (t) => Math.min(...t.map((p) => segDist(p, g.op, g.mgmt))) - 0.75,
+      },
+      ...[glyphs[0], glyphs[2]].flatMap((h) => [
+        { what: 'neighbour circle', gap: (t: Pt[]) => polyCircleGap(t, h.op) },
+        { what: 'neighbour frame', gap: (t: Pt[]) => polyGap(t, boxCorners(h.mgmt)) },
+        { what: 'neighbour S3*', gap: (t: Pt[]) => polyGap(t, h.s3star!) },
+        { what: 'neighbour S2', gap: (t: Pt[]) => polyGap(t, h.s2!) },
+      ]),
+      // parent channels around the row: c waves between circles, the d/e
+      // command lines, the b audit rung into the circle
+      { what: 'wave above', gap: (t) => polyGap(t, rectPoly(484.7, y - 68, 495.3, y - 44)) },
+      { what: 'wave below', gap: (t) => polyGap(t, rectPoly(484.7, y + 44, 495.3, y + 68)) },
+      {
+        what: 'command lines',
+        gap: (t) => polyGap(t, rectPoly(CMD_L - 2.25, y - 300, CMD_R + 2.25, y + 300)),
+      },
+      {
+        what: 'audit rung',
+        gap: (t) => polyGap(t, rectPoly(S3STAR.cx, y - 1.2, CIRCLE_X - HOLON_OPS_R - 2, y + 1.2)),
+      },
+    ];
+    for (const tri of [g.s3star!, g.s2!]) {
+      for (const o of obstacles) expect([o.what, o.gap(tri) >= MIN_GAP]).toEqual([o.what, true]);
+    }
+  });
+});
+
 describe('enclosingCircle()', () => {
   it('returns the diameter circle for two points and the circumcircle for a triangle', () => {
     const two = enclosingCircle([
@@ -553,15 +711,28 @@ describe('enclosingCircle()', () => {
 // Holon windows — child units in the op circle, child metasystem in the frame
 // ============================================================================
 
-describe('renderOpsWindow() / renderMetaWindow()', () => {
+/** An empty view for a filled glyph, like renderUnitsLayer creates it. */
+function makeView(g: UnitGlyph, world = IDENTITY): HolonView {
+  const parent = { add: vi.fn() } as unknown as Konva.Container;
+  return {
+    glyph: g,
+    world,
+    ops: createOpsWindow(parent, g.fill!),
+    meta: createMetaWindow(parent, g.fill!),
+    built: false,
+    shown: true,
+    children: [],
+  };
+}
+
+describe('holon windows: createOpsWindow() / createMetaWindow() / buildHolon()', () => {
   const opts = { channels: ALL_CHANNELS, colors: COLORS };
 
-  it('op window: carries the ops transform + circle clip and draws the child S1 units', () => {
+  it('op window: carries the ops transform + circle clip', () => {
     const [g] = layoutUnits(makeChain(3), 3);
     const parent = { add: vi.fn() };
-    renderOpsWindow(parent as unknown as Konva.Container, g.fill!, opts);
+    createOpsWindow(parent as unknown as Konva.Container, g.fill!);
     const win = registry.groups.find((gr) => gr.opts?.name === 'holon-ops');
-    expect(win).toBeDefined();
     expect(parent.add).toHaveBeenCalledTimes(1);
     expect(win!.opts).toMatchObject({
       x: g.fill!.ops.x,
@@ -573,16 +744,48 @@ describe('renderOpsWindow() / renderMetaWindow()', () => {
       listening: false,
     });
     expect(typeof win!.opts?.clipFunc).toBe('function');
-    // child unit drawn (and, recursively, the grandchild's)
+    expect(registry.shapes).toBe(0); // empty until built
+  });
+
+  it('frame window: carries the meta transform, clipped to the S5/S4/S3 bars', () => {
+    const [g] = layoutUnits(makeChain(3), 3);
+    createMetaWindow({ add: vi.fn() } as unknown as Konva.Container, g.fill!);
+    const win = registry.groups.find((gr) => gr.opts?.name === 'holon-meta');
+    expect(win!.opts).toMatchObject({
+      x: g.mgmt.x,
+      y: g.mgmt.y,
+      rotation: HOLON_ROTATION,
+      scaleX: HOLON_META_SCALE,
+      clipX: S5.x,
+      clipY: S5.y,
+      clipWidth: S5.width,
+      clipHeight: S3.y + S3.height - S5.y,
+      listening: false,
+    });
+  });
+
+  it('eager build draws the whole subtree; lazy build only one level and registers child views', () => {
+    const [g] = layoutUnits(makeChain(3), 3);
+    const eager = makeView(g);
+    buildHolon(eager, opts, false);
+    expect(eager.built).toBe(true);
+    // child unit + grandchild + great-grandchild (all levels below the holon)
     expect(registry.circles.filter((c) => c.name === 's1-op-0').length).toBe(3);
+    expect(eager.children).toEqual([]);
+
+    registry.circles.length = 0;
+    const lazy = makeView(g);
+    buildHolon(lazy, opts, true);
+    expect(registry.circles.filter((c) => c.name === 's1-op-0').length).toBe(1);
+    expect(lazy.children.length).toBe(1);
+    expect(lazy.children[0].built).toBe(false);
+    // the child view knows where its diagram sits in top-level coordinates
+    expect(lazy.children[0].world).toEqual(composeSimilarity(IDENTITY, g.fill!.ops));
   });
 
   it('op window: only channel c inside the circle, no environment layer', () => {
     const [g] = layoutUnits(makeChain(3), 1);
-    renderOpsWindow({ add: vi.fn() } as unknown as Konva.Container, g.fill!, {
-      channels: { ...ALL_CHANNELS, g: true },
-      colors: COLORS,
-    });
+    buildHolon(makeView(g), { channels: { ...ALL_CHANNELS, g: true }, colors: COLORS }, false);
     const channelGroups = registry.groups.filter((gr) => typeof gr.opts?.visible === 'boolean');
     expect(channelGroups.map((gr) => gr.opts?.visible)).toEqual([
       false,
@@ -597,25 +800,177 @@ describe('renderOpsWindow() / renderMetaWindow()', () => {
       registry.groups.some((gr) => gr.opts?.name === 'futureEnv' || gr.opts?.opacity === 0.85)
     ).toBe(false);
   });
+});
 
-  it('frame window: carries the meta transform, clipped to the S5/S4/S3 bars', () => {
-    const [g] = layoutUnits(makeChain(3), 3);
-    renderMetaWindow({ add: vi.fn() } as unknown as Konva.Container, g.fill!, opts);
-    const win = registry.groups.find((gr) => gr.opts?.name === 'holon-meta');
-    expect(win!.opts).toMatchObject({
-      x: g.mgmt.x,
-      y: g.mgmt.y,
-      rotation: HOLON_ROTATION,
-      scaleX: HOLON_META_SCALE,
-      clipX: S5.x,
-      clipY: S5.y,
-      clipWidth: S5.width,
-      clipHeight: S3.y + S3.height - S5.y,
-      listening: false,
-    });
-    // metasystem drawn, no units
-    expect(registry.shapes).toBeGreaterThan(10);
-    expect(registry.circles.some((c) => String(c.name ?? '').startsWith('s1-op'))).toBe(false);
+// ============================================================================
+// Level of detail — device-pixel threshold + viewport culling
+// ============================================================================
+
+const vp = (over: Partial<Viewport> = {}): Viewport => ({
+  zoom: 1,
+  x: 0,
+  y: 0,
+  width: 900,
+  height: 1100,
+  pixelRatio: 1,
+  ...over,
+});
+
+describe('composeSimilarity()', () => {
+  it('maps a point like applying inner, then outer', () => {
+    const a = { x: 10, y: -4, rotation: 30, scale: 0.5, offsetX: 3, offsetY: 7 };
+    const b = { x: -2, y: 8, rotation: 15, scale: 0.25, offsetX: 100, offsetY: 50 };
+    const c = composeSimilarity(a, b);
+    for (const p of [
+      { x: 0, y: 0 },
+      { x: 490, y: 380 },
+      { x: -13, y: 77 },
+    ]) {
+      const want = applySimilarity(a, applySimilarity(b, p));
+      const got = applySimilarity(c, p);
+      expect(got.x).toBeCloseTo(want.x, 9);
+      expect(got.y).toBeCloseTo(want.y, 9);
+    }
+  });
+});
+
+describe('holonDetail() — pure level-of-detail rule', () => {
+  const [g] = layoutUnits(makeChain(2), 2);
+
+  it('shows a large on-screen holon, hides a small one, drops a tiny one', () => {
+    expect(holonDetail(g, IDENTITY, vp())).toBe('show'); // r = 44 device px
+    const hideZoom = (HOLON_LOD_MIN_PX * 0.75) / HOLON_OPS_R;
+    expect(holonDetail(g, IDENTITY, vp({ zoom: hideZoom }))).toBe('hide');
+    const dropZoom = (HOLON_LOD_MIN_PX * 0.4) / HOLON_OPS_R;
+    expect(holonDetail(g, IDENTITY, vp({ zoom: dropZoom }))).toBe('drop');
+  });
+
+  it('measures size in device pixels: a 3× screen shows what a 1× screen hides', () => {
+    const zoom = (HOLON_LOD_MIN_PX * 0.75) / HOLON_OPS_R; // 7.5 device px at 1×
+    expect(holonRadiusPx(g, IDENTITY, vp({ zoom, pixelRatio: 1 }))).toBeCloseTo(
+      HOLON_LOD_MIN_PX * 0.75,
+      9
+    );
+    expect(holonDetail(g, IDENTITY, vp({ zoom, pixelRatio: 1 }))).toBe('hide');
+    expect(holonDetail(g, IDENTITY, vp({ zoom, pixelRatio: 3 }))).toBe('show');
+  });
+
+  it('hides a large holon that is off-screen (beyond the viewport margin)', () => {
+    expect(holonOnScreen(g, IDENTITY, vp())).toBe(true);
+    expect(holonDetail(g, IDENTITY, vp({ x: -5000 }))).toBe('hide');
+    expect(holonDetail(g, IDENTITY, vp({ y: 9000 }))).toBe('hide');
+    // within the margin it is still built, so panning reveals no empty holons
+    expect(holonOnScreen(g, IDENTITY, vp({ x: -g.op.x - 100 }))).toBe(true);
+  });
+
+  it('nested holons are measured through their world transform', () => {
+    const child = g.fill!.units[0];
+    const world = composeSimilarity(IDENTITY, g.fill!.ops);
+    expect(holonRadiusPx(child, world, vp())).toBeCloseTo(HOLON_OPS_R * g.fill!.ops.scale, 9);
+  });
+});
+
+describe('updateHolonDetail() — lazy build, hide, free', () => {
+  const opts = { channels: ALL_CHANNELS, colors: COLORS };
+  const collect = (depth: number) => {
+    const views: HolonView[] = [];
+    renderUnitsLayer(
+      mockLayer(),
+      makeChain(depth),
+      vi.fn(),
+      COLORS,
+      { depth, channels: ALL_CHANNELS },
+      undefined,
+      { views, world: IDENTITY }
+    );
+    return views;
+  };
+
+  it('with a collector, renderUnitsLayer leaves interiors empty and registers the holons', () => {
+    const views = collect(6);
+    expect(views.length).toBe(1);
+    expect(views[0].built).toBe(false);
+    expect(registry.circles.filter((c) => c.name === 's1-op-0').length).toBe(1); // top unit only
+  });
+
+  it('builds only the levels that are large enough, deeper ones as you zoom in', () => {
+    const views = collect(12);
+    const builtLevels = (vs: HolonView[]): number =>
+      vs.length && vs[0].built && vs[0].shown ? 1 + builtLevels(vs[0].children) : 0;
+    expect(updateHolonDetail(views, vp(), opts)).toBe(true);
+    const at1 = builtLevels(views);
+    expect(at1).toBeGreaterThan(0);
+    expect(at1).toBeLessThan(12);
+    expect(updateHolonDetail(views, vp(), opts)).toBe(false); // nothing to do the second time
+
+    // zoom 50× onto the holon: more levels become large enough
+    const c = views[0].glyph.op;
+    updateHolonDetail(views, vp({ zoom: 50, x: 450 - c.x * 50, y: 550 - c.y * 50 }), opts);
+    expect(builtLevels(views)).toBeGreaterThan(at1);
+  });
+
+  it('hides interiors that leave the viewport and frees the ones that become tiny', () => {
+    const views = collect(3);
+    updateHolonDetail(views, vp(), opts);
+    const ops = views[0].ops as unknown as { visible: ReturnType<typeof vi.fn> };
+    const destroy = views[0].ops as unknown as { destroyChildren: ReturnType<typeof vi.fn> };
+
+    updateHolonDetail(views, vp({ x: -5000 }), opts);
+    expect(views[0].shown).toBe(false);
+    expect(views[0].built).toBe(true); // kept for when it comes back
+    expect(ops.visible).toHaveBeenLastCalledWith(false);
+
+    updateHolonDetail(views, vp(), opts);
+    expect(views[0].shown).toBe(true);
+    expect(ops.visible).toHaveBeenLastCalledWith(true);
+
+    updateHolonDetail(views, vp({ zoom: 0.05 }), opts);
+    expect(views[0].built).toBe(false);
+    expect(views[0].children).toEqual([]);
+    expect(destroy.destroyChildren).toHaveBeenCalled();
+  });
+});
+
+describe('VsmRenderer — level of detail in recursive mode', () => {
+  const opCircles = () => registry.circles.filter((c) => c.name === 's1-op-0').length;
+
+  it('builds interiors for the viewport and more of them after zooming in', () => {
+    makeRenderer({ system: makeChain(12), recursive: true, recursionDepth: 12 });
+    const atFit = opCircles();
+    expect(atFit).toBeGreaterThan(1);
+    expect(atFit).toBeLessThan(13); // not the whole 12-level chain
+    // wheel-zoom ~17× with the pointer on the top holon
+    mockStage.getPointerPosition.mockReturnValue({ x: CIRCLE_X, y: ROW_0 });
+    for (let i = 0; i < 30; i++) {
+      mockStageHandlers['wheel']({ evt: { deltaY: -100, preventDefault: vi.fn() } });
+    }
+    expect(mockScale).toBeGreaterThan(15);
+    expect(opCircles()).toBeGreaterThan(atFit);
+  });
+
+  it('dragging updates the detail and keeps the zoom buttons at the dragged position', () => {
+    const renderer = makeRenderer({ system: makeChain(4), recursive: true });
+    mockPos = { x: -6000, y: 0 };
+    mockStageHandlers['dragmove']?.();
+    const opsWin = registry.groups.find((gr) => gr.opts?.name === 'holon-ops');
+    expect(opsWin!.visible).toHaveBeenLastCalledWith(false); // dragged off-screen
+
+    mockPos = { x: 120, y: 40 };
+    mockStageHandlers['dragend']?.();
+    expect(opsWin!.visible).toHaveBeenLastCalledWith(true);
+    renderer.zoomIn(1.2);
+    const calls = mockStage.position.mock.calls as Array<[{ x: number; y: number }]>;
+    expect(calls[calls.length - 1][0]).toEqual({ x: 120, y: 40 });
+  });
+
+  it('toggling channel c re-renders holon interiors in recursive mode', () => {
+    const renderer = makeRenderer({ system: makeChain(3), recursive: true });
+    const before = opCircles();
+    renderer.setChannels({ c: false });
+    expect(opCircles()).toBeGreaterThan(before); // rebuilt
+    const after = opCircles();
+    renderer.setChannels({ b: false }); // not drawn inside holons — no rebuild
+    expect(opCircles()).toBe(after);
   });
 });
 
@@ -685,9 +1040,9 @@ describe('renderUnitsLayer() with recursion', () => {
     const [g] = layoutUnits(system, 5);
     const op = registry.circles.find((c) => c.name === 's1-op-0');
     expect(op).toMatchObject({ x: CIRCLE_X, y: ROW_0, radius: HOLON_OPS_R });
-    // the op window (child units, drawn first) also has an s1-mgmt-0 — the
-    // holon's own frame is drawn after it
-    const frame = registry.rects.filter((r) => r.name === 's1-mgmt-0').at(-1);
+    // the holon's own frame is drawn before its interior (whose child unit
+    // also has an s1-mgmt-0)
+    const frame = registry.rects.find((r) => r.name === 's1-mgmt-0');
     expect(frame).toMatchObject({
       x: g.mgmt.x,
       y: g.mgmt.y,

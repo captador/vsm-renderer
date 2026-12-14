@@ -6,8 +6,23 @@
 import Konva from 'konva';
 import { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../types';
 import { COLORS, type Palette } from '../utils/palette';
-import { SQ_CX, SQ_W, SQ_H, layoutUnits, boxBounds, type UnitGlyph } from '../layout';
-import { renderOpsWindow, renderMetaWindow } from './RecursionRenderer';
+import {
+  SQ_CX,
+  SQ_W,
+  SQ_H,
+  IDENTITY,
+  layoutUnits,
+  boxBounds,
+  type Pt,
+  type UnitGlyph,
+} from '../layout';
+import {
+  createOpsWindow,
+  createMetaWindow,
+  buildHolon,
+  type HolonCollector,
+  type HolonView,
+} from './RecursionRenderer';
 
 const ALL_CHANNELS: ChannelVisibility = {
   a: true,
@@ -36,7 +51,12 @@ function createUnitClickHandler(
  * see `layout/holon.ts`). When `recursion` is given with `depth >= 1`, every
  * holon (unit with `children`) is drawn as a filled holon glyph: an op circle
  * holding the child's S1 units and a rotated management frame holding the
- * child metasystem — recursively, down `depth` levels.
+ * child metasystem, with the S3* / S2 markers in the gap between them —
+ * recursively, down `depth` levels.
+ *
+ * With a `holons` collector the interiors are left empty and every filled
+ * holon is registered there for viewport-driven building (level of detail,
+ * see `updateHolonDetail`); without one they are built right away.
  */
 export function renderUnitsLayer(
   layer: Konva.Layer,
@@ -44,7 +64,8 @@ export function renderUnitsLayer(
   emit: (e: VsmEvent) => void,
   colors: Palette = COLORS,
   recursion?: { depth?: number; channels: ChannelVisibility },
-  glyphs: UnitGlyph[] = layoutUnits(system, recursion?.depth ?? 0)
+  glyphs: UnitGlyph[] = layoutUnits(system, recursion?.depth ?? 0),
+  holons?: HolonCollector
 ): void {
   const n = system.s1.length;
   const windowOptions = { channels: recursion?.channels ?? ALL_CHANNELS, colors };
@@ -110,7 +131,7 @@ export function renderUnitsLayer(
       ...crisp,
     });
     unitGroup.add(opCircle);
-    if (fill) renderOpsWindow(unitGroup, fill, windowOptions);
+    const opsWindow = fill ? createOpsWindow(unitGroup, fill) : undefined;
 
     // S1 management box — the upright square diagonally above the op circle,
     // or the rotated frame on the holon axis for a filled holon
@@ -130,7 +151,33 @@ export function renderUnitsLayer(
       ...crisp,
     });
     unitGroup.add(mgmtBox);
-    if (fill) renderMetaWindow(unitGroup, fill, windowOptions);
+
+    if (fill) {
+      // S3* ▽ and S2 △ markers in the gap between circle and frame
+      const marker = (pts: Pt[], color: string, stroke: string) =>
+        new Konva.Line({
+          points: pts.flatMap((p) => [p.x, p.y]),
+          closed: true,
+          fill: color,
+          stroke,
+          strokeWidth: 1,
+          ...crisp,
+        });
+      if (g.s3star) unitGroup.add(marker(g.s3star, colors.s3, '#c23a22'));
+      if (g.s2) unitGroup.add(marker(g.s2, colors.s2, '#d9a52f'));
+
+      const view: HolonView = {
+        glyph: g,
+        world: holons?.world ?? IDENTITY,
+        ops: opsWindow!,
+        meta: createMetaWindow(unitGroup, fill),
+        built: false,
+        shown: true,
+        children: [],
+      };
+      if (holons) holons.views.push(view);
+      else buildHolon(view, windowOptions, false);
+    }
 
     if (!fill) {
       const my = g.mgmt.y;

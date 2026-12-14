@@ -57,6 +57,11 @@ export {
   HOLON_META_SCALE,
   HOLON_GAP,
   HOLON_OPS_INSET,
+  HOLON_TRIANGLE_W,
+  HOLON_TRIANGLE_H,
+  HOLON_TRIANGLE_AXIAL,
+  HOLON_TRIANGLE_SIDE,
+  HOLON_LOD_MIN_PX,
   rowY,
   canvasHeight,
 } from './layout';

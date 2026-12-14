@@ -116,7 +116,7 @@ Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`, 
 
 ### `setRecursive(recursive: boolean): void`
 
-Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
+Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. Small S3\* ▽ and S2 △ markers sit in the gap between circle and frame — S3\* left of the connector pointing at the circle, S2 right of it pointing at the frame (`HOLON_TRIANGLE_*`). The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. **Level of detail:** a holon's interior is built only when its op circle is at least `HOLON_LOD_MIN_PX` device pixels in radius (CSS size × canvas pixel ratio, so a 3× screen shows deeper levels than a 1× screen at the same zoom) and the holon is within the viewport (plus a 25% margin); interiors that leave the viewport are hidden, and those that shrink below half the threshold are freed. The decision is the pure function `holonDetail()` (`src/layout/lod.ts`), applied on every render, zoom, pan and resize — the walk only descends into shown holons, so the per-frame cost follows what is visible, not the size of the tree. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
 
 Enabling recursive mode also enables infinite zoom (deep nesting levels are sub-pixel at the default `MAX_ZOOM` clamp); disabling it restores the clamp unless `infiniteZoom` was set explicitly. Unit outlines use constant-width strokes under zoom, so nested levels stay crisp when zoomed in far.
 
@@ -360,42 +360,46 @@ All six layers are added to a single `Konva.Stage`. The selection layer is the t
 
 Key values driving the coordinate system:
 
-| Constant                  | Value                                    | Description                                                       |
-| ------------------------- | ---------------------------------------- | ----------------------------------------------------------------- |
-| `CANVAS_WIDTH`            | `900`                                    | Default stage width                                               |
-| `CANVAS_HEIGHT`           | `1100`                                   | Default stage height                                              |
-| `S5`                      | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)                             |
-| `S4`                      | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                                               |
-| `S3`                      | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                                               |
-| `S3STAR`                  | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                                   |
-| `S2`                      | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                                       |
-| `CIRCLE_X`                | `490`                                    | X centre of S1 operation circles                                  |
-| `CIRCLE_R`                | `25`                                     | Radius of S1 operation circles                                    |
-| `SQ_CX`                   | `568`                                    | X centre of S1 management squares                                 |
-| `SQ_W`                    | `102`                                    | Width of S1 management squares                                    |
-| `SQ_H`                    | `48`                                     | Height of S1 management squares                                   |
-| `S1_MGMT_DY`              | `48`                                     | Vertical offset: mgmt square above op circle                      |
-| `SPINE_X`                 | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)                     |
-| `CMD_L`                   | `561`                                    | Left command line X (channel e spine)                             |
-| `CMD_R`                   | `575`                                    | Right resource line X (channel d spine)                           |
-| `AUDIT_X`                 | `458`                                    | S3\* audit drop line X (channel b)                                |
-| `LADDER_L`                | `680`                                    | Left edge of S2 coordination ladder (channel f)                   |
-| `LADDER_R`                | `702`                                    | Right edge of S2 coordination ladder (channel f)                  |
-| `ROW_0`                   | `380`                                    | Y of the first S1 row (index 0)                                   |
-| `ROW_H`                   | `112`                                    | Vertical step between consecutive S1 rows                         |
-| `ENV_X`                   | `200`                                    | X centre of the environment column                                |
-| `MAX_ZOOM`                | `6`                                      | Maximum zoom factor                                               |
-| `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                               |
-| `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                        |
-| `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                        |
-| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode             |
-| `MINI_FRAME_PAD`          | `12`                                     | Vertical padding around the S5/S4/S3 bars in a holon's frame      |
-| `MINI_FRAME_PAD_X`        | `12`                                     | Horizontal padding around the S5/S4/S3 bars in a holon's frame    |
-| `HOLON_ROTATION`          | `45`                                     | Holon axis angle (clockwise): frame position and rotation         |
-| `HOLON_OPS_R`             | `44`                                     | Op-circle radius of a filled holon                                |
-| `HOLON_META_SCALE`        | `0.3`                                    | Scale of the child metasystem inside a holon's frame              |
-| `HOLON_GAP`               | `10`                                     | Gap along the axis between a holon's circle and frame             |
-| `HOLON_OPS_INSET`         | `3`                                      | Inset between a holon's circle outline and the child units inside |
+| Constant                  | Value                                    | Description                                                         |
+| ------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| `CANVAS_WIDTH`            | `900`                                    | Default stage width                                                 |
+| `CANVAS_HEIGHT`           | `1100`                                   | Default stage height                                                |
+| `S5`                      | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)                               |
+| `S4`                      | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                                                 |
+| `S3`                      | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                                                 |
+| `S3STAR`                  | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                                     |
+| `S2`                      | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                                         |
+| `CIRCLE_X`                | `490`                                    | X centre of S1 operation circles                                    |
+| `CIRCLE_R`                | `25`                                     | Radius of S1 operation circles                                      |
+| `SQ_CX`                   | `568`                                    | X centre of S1 management squares                                   |
+| `SQ_W`                    | `102`                                    | Width of S1 management squares                                      |
+| `SQ_H`                    | `48`                                     | Height of S1 management squares                                     |
+| `S1_MGMT_DY`              | `48`                                     | Vertical offset: mgmt square above op circle                        |
+| `SPINE_X`                 | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)                       |
+| `CMD_L`                   | `561`                                    | Left command line X (channel e spine)                               |
+| `CMD_R`                   | `575`                                    | Right resource line X (channel d spine)                             |
+| `AUDIT_X`                 | `458`                                    | S3\* audit drop line X (channel b)                                  |
+| `LADDER_L`                | `680`                                    | Left edge of S2 coordination ladder (channel f)                     |
+| `LADDER_R`                | `702`                                    | Right edge of S2 coordination ladder (channel f)                    |
+| `ROW_0`                   | `380`                                    | Y of the first S1 row (index 0)                                     |
+| `ROW_H`                   | `112`                                    | Vertical step between consecutive S1 rows                           |
+| `ENV_X`                   | `200`                                    | X centre of the environment column                                  |
+| `MAX_ZOOM`                | `6`                                      | Maximum zoom factor                                                 |
+| `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                                 |
+| `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                          |
+| `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                          |
+| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode               |
+| `MINI_FRAME_PAD`          | `12`                                     | Vertical padding around the S5/S4/S3 bars in a holon's frame        |
+| `MINI_FRAME_PAD_X`        | `12`                                     | Horizontal padding around the S5/S4/S3 bars in a holon's frame      |
+| `HOLON_ROTATION`          | `45`                                     | Holon axis angle (clockwise): frame position and rotation           |
+| `HOLON_OPS_R`             | `44`                                     | Op-circle radius of a filled holon                                  |
+| `HOLON_META_SCALE`        | `0.3`                                    | Scale of the child metasystem inside a holon's frame                |
+| `HOLON_GAP`               | `10`                                     | Gap along the axis between a holon's circle and frame               |
+| `HOLON_OPS_INSET`         | `3`                                      | Inset between a holon's circle outline and the child units inside   |
+| `HOLON_TRIANGLE_W` / `_H` | `11` / `10`                              | Size of the S3\* / S2 markers in a holon's circle–frame gap         |
+| `HOLON_TRIANGLE_AXIAL`    | `46`                                     | Marker distance along the holon axis from the circle centre         |
+| `HOLON_TRIANGLE_SIDE`     | `29`                                     | Marker offset from the axis (S3\* left, S2 right)                   |
+| `HOLON_LOD_MIN_PX`        | `10`                                     | Op-circle radius (device px) from which a holon's interior is drawn |
 
 Row Y coordinates are computed by `rowY(i) = ROW_0 + i * ROW_H`. Management square Y centre is `rowY(i) - S1_MGMT_DY`.
 
@@ -412,12 +416,13 @@ src/
 │   ├── constants.ts         # All numeric layout constants
 │   ├── rows.ts              # rowY() helper
 │   ├── holon.ts             # Pure recursive S1 glyph layout (plain units + filled holons)
+│   ├── lod.ts               # Level of detail: which holon interiors to draw for a viewport
 │   └── index.ts             # Re-exports constants, rows, holon + row/canvas helpers
 ├── renderers/
 │   ├── ChannelRenderer.ts   # Channels a–g as Konva.Groups
 │   ├── EnvironmentRenderer.ts # Environment blobs, eye-loops
 │   ├── MetasystemRenderer.ts  # S2–S5 bars, triangles, spine connectors
-│   ├── RecursionRenderer.ts   # Filled-holon windows (recursive mode): child S1s in the op circle, child S5/S4/S3 in the frame
+│   ├── RecursionRenderer.ts   # Filled-holon windows (recursive mode): child S1s in the op circle, child S5/S4/S3 in the frame; viewport-driven building
 │   ├── TopLayerRenderer.ts    # S5 arms, homeostat arrows
 │   └── UnitsRenderer.ts       # S1 circles, squares, diagonal lines, tooltip
 └── utils/
