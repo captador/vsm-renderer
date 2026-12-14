@@ -6,8 +6,18 @@
 import Konva from 'konva';
 import { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../types';
 import { COLORS, type Palette } from '../utils/palette';
-import { CIRCLE_X, CIRCLE_R, SQ_CX, SQ_W, SQ_H, S1_MGMT_DY, rowY } from '../layout';
-import { renderHolonFill, holonMiniGeometry } from './RecursionRenderer';
+import { SQ_CX, SQ_W, SQ_H, layoutUnits, boxBounds, type UnitGlyph } from '../layout';
+import { renderOpsWindow, renderMetaWindow } from './RecursionRenderer';
+
+const ALL_CHANNELS: ChannelVisibility = {
+  a: true,
+  b: true,
+  c: true,
+  d: true,
+  e: true,
+  f: true,
+  g: false,
+};
 
 function createUnitClickHandler(
   emit: (e: VsmEvent) => void,
@@ -22,20 +32,22 @@ function createUnitClickHandler(
 /**
  * Render all S1 units
  *
- * When `recursion` is given with `depth >= 1`, every holon (unit with
- * `children`) is filled with a miniature of its nested VSM (drawn by
- * RecursionRenderer with the same layer renderers as the top level),
- * recursively down `depth` levels.
+ * Unit geometry comes from `glyphs` (default: `layoutUnits(system, depth)`,
+ * see `layout/holon.ts`). When `recursion` is given with `depth >= 1`, every
+ * holon (unit with `children`) is drawn as a filled holon glyph: an op circle
+ * holding the child's S1 units and a rotated management frame holding the
+ * child metasystem — recursively, down `depth` levels.
  */
 export function renderUnitsLayer(
   layer: Konva.Layer,
   system: VsmSystem,
   emit: (e: VsmEvent) => void,
   colors: Palette = COLORS,
-  recursion?: { depth: number; channels: ChannelVisibility }
+  recursion?: { depth?: number; channels: ChannelVisibility },
+  glyphs: UnitGlyph[] = layoutUnits(system, recursion?.depth ?? 0)
 ): void {
   const n = system.s1.length;
-  const fillDepth = recursion?.depth ?? 0;
+  const windowOptions = { channels: recursion?.channels ?? ALL_CHANNELS, colors };
 
   // Shared tooltip — shown on mgmt-box hover, added last so it renders above all units
   const tooltip = new Konva.Label({ listening: false, visible: false, opacity: 0.92 });
@@ -51,21 +63,17 @@ export function renderUnitsLayer(
   );
 
   for (let i = 0; i < n; i++) {
-    const y = rowY(i);
     const unit = system.s1[i];
+    const g = glyphs[i];
     const label = `1${String.fromCharCode(97 + i)}`; // 1a, 1b, 1c...
     const displayName = unit.name || label;
 
     const unitGroup = new Konva.Group({ name: `unit-${i}`, x: 0, y: 0 });
 
-    const my = y - S1_MGMT_DY; // mgmt square centre Y
     const isHolon = Boolean(unit.children);
-    // In recursive mode a holon's box is filled with its child VSM; the
-    // fill replaces the name label and the [+] marker. The op circle keeps
-    // the one-level position (CIRCLE_X, y) and is only enlarged to match the
-    // metasystem frame box so the child's S1s fit.
-    const filled = isHolon && fillDepth >= 1;
-    const opRadius = filled ? holonMiniGeometry(unit.children!).opsR : CIRCLE_R;
+    // Filled holon (recursive mode): the child system replaces the name label
+    // and the [+] marker; circle and frame share the rotated holon axis.
+    const fill = g.fill;
     const borderSW = 2;
     const lineSW = 1.5;
 
@@ -73,26 +81,28 @@ export function renderUnitsLayer(
     // zoom, so deeply nested S1 details stay crisp when zoomed in far
     const crisp = { strokeScaleEnabled: false } as const;
 
-    // Diagonal connector: op circle centre → lower-left corner of mgmt square
-    // (skipped when the holon fill replaces the square in recursive mode)
-    if (!filled) {
-      unitGroup.add(
-        new Konva.Line({
-          points: [CIRCLE_X, y, SQ_CX - SQ_W / 2, my + SQ_H / 2],
-          stroke: colors.stroke,
-          strokeWidth: lineSW,
-          listening: false,
-          ...crisp,
-        })
-      );
-    }
+    // Connector between op circle and mgmt box, drawn under both: to the
+    // square's lower-left corner for a plain unit, along the holon axis to
+    // the frame centre for a filled holon.
+    const mgmtBounds = boxBounds(g.mgmt);
+    unitGroup.add(
+      new Konva.Line({
+        points: fill
+          ? [g.op.x, g.op.y, g.mgmt.x, g.mgmt.y]
+          : [g.op.x, g.op.y, mgmtBounds.x0, mgmtBounds.y1],
+        stroke: colors.stroke,
+        strokeWidth: lineSW,
+        listening: false,
+        ...crisp,
+      })
+    );
 
-    // S1 operation circle — drawn before the recursive fill so the child's
-    // S1s show inside it (the circle is the round box the R-1 S1s fit into)
+    // S1 operation circle — drawn before the op window so the child's S1s
+    // show inside it
     const opCircle = new Konva.Circle({
-      x: CIRCLE_X,
-      y,
-      radius: opRadius,
+      x: g.op.x,
+      y: g.op.y,
+      radius: g.op.r,
       fill: colors.white,
       stroke: colors.stroke,
       strokeWidth: borderSW,
@@ -100,77 +110,72 @@ export function renderUnitsLayer(
       ...crisp,
     });
     unitGroup.add(opCircle);
+    if (fill) renderOpsWindow(unitGroup, fill, windowOptions);
 
-    // Recursive mode: miniature of the child VSM over the op circle, with
-    // the rotated white frame around the child metasystem at the square
-    if (filled) {
-      renderHolonFill(unitGroup, unit, CIRCLE_X, y, {
-        depth: fillDepth,
-        channels: recursion!.channels,
-        colors,
-      });
-    }
-
-    // S1 management square — positioned diagonally above the op circle.
-    // In recursive mode the grown holon box replaces it (still created so
-    // the hover handler has a target).
-    const mgmtSquare = new Konva.Rect({
-      x: SQ_CX - SQ_W / 2,
-      y: my - SQ_H / 2,
-      width: SQ_W,
-      height: SQ_H,
-      cornerRadius: 7,
+    // S1 management box — the upright square diagonally above the op circle,
+    // or the rotated frame on the holon axis for a filled holon
+    const mgmtBox = new Konva.Rect({
+      x: g.mgmt.x,
+      y: g.mgmt.y,
+      width: g.mgmt.w,
+      height: g.mgmt.h,
+      offsetX: g.mgmt.w / 2,
+      offsetY: g.mgmt.h / 2,
+      rotation: g.mgmt.rotation,
+      cornerRadius: fill ? 6 : 7,
       fill: colors.white,
       stroke: colors.stroke,
       strokeWidth: borderSW,
       name: `s1-mgmt-${i}`,
       ...crisp,
     });
-    if (!filled) unitGroup.add(mgmtSquare);
+    unitGroup.add(mgmtBox);
+    if (fill) renderMetaWindow(unitGroup, fill, windowOptions);
 
-    // BPMN-style [+] marker for holons: a small square with a plus inside,
-    // horizontally centred, vertically at the bottom edge of the mgmt square
-    if (isHolon && !filled) {
-      const plusCx = SQ_CX;
-      const boxR = 8;
-      const plusCy = my + SQ_H / 2 - boxR - 2;
-      const plusR = 5;
-      const plusProps = {
-        stroke: colors.label,
-        strokeWidth: 1.6,
-        listening: false,
-        strokeScaleEnabled: false,
-      } as const;
-      unitGroup.add(
-        new Konva.Rect({
-          x: plusCx - boxR,
-          y: plusCy - boxR,
-          width: boxR * 2,
-          height: boxR * 2,
+    if (!fill) {
+      const my = g.mgmt.y;
+
+      // BPMN-style [+] marker for holons: a small square with a plus inside,
+      // horizontally centred, vertically at the bottom edge of the mgmt square
+      if (isHolon) {
+        const plusCx = SQ_CX;
+        const boxR = 8;
+        const plusCy = my + SQ_H / 2 - boxR - 2;
+        const plusR = 5;
+        const plusProps = {
           stroke: colors.label,
           strokeWidth: 1.6,
           listening: false,
           strokeScaleEnabled: false,
-        })
-      );
-      unitGroup.add(
-        new Konva.Line({
-          points: [plusCx - plusR, plusCy, plusCx + plusR, plusCy],
-          ...plusProps,
-        })
-      );
-      unitGroup.add(
-        new Konva.Line({
-          points: [plusCx, plusCy - plusR, plusCx, plusCy + plusR],
-          ...plusProps,
-        })
-      );
-    }
+        } as const;
+        unitGroup.add(
+          new Konva.Rect({
+            x: plusCx - boxR,
+            y: plusCy - boxR,
+            width: boxR * 2,
+            height: boxR * 2,
+            stroke: colors.label,
+            strokeWidth: 1.6,
+            listening: false,
+            strokeScaleEnabled: false,
+          })
+        );
+        unitGroup.add(
+          new Konva.Line({
+            points: [plusCx - plusR, plusCy, plusCx + plusR, plusCy],
+            ...plusProps,
+          })
+        );
+        unitGroup.add(
+          new Konva.Line({
+            points: [plusCx, plusCy - plusR, plusCx, plusCy + plusR],
+            ...plusProps,
+          })
+        );
+      }
 
-    // Label: centered in the box, word-wrapped, truncated with ellipsis if too long
-    // (height reduced to leave room for the [+] marker at the bottom). Skipped
-    // when the box is filled with the child metasystem shapes in recursive mode.
-    if (!filled) {
+      // Label: centered in the box, word-wrapped, truncated with ellipsis if too long
+      // (height reduced to leave room for the [+] marker at the bottom)
       unitGroup.add(
         new Konva.Text({
           x: SQ_CX - SQ_W / 2 + 4,
@@ -203,9 +208,9 @@ export function renderUnitsLayer(
 
     unitGroup.on('mouseenter', () => {
       opCircle.fill(colors.hover);
-      mgmtSquare.fill(colors.hover);
+      mgmtBox.fill(colors.hover);
       tooltip.getText().text(displayName);
-      tooltip.position({ x: SQ_CX + SQ_W / 2 + 6, y: my - SQ_H / 2 });
+      tooltip.position({ x: mgmtBounds.x1 + 6, y: mgmtBounds.y0 });
       tooltip.visible(true);
       layer.batchDraw();
       const stage = layer.getStage();
@@ -213,7 +218,7 @@ export function renderUnitsLayer(
     });
     unitGroup.on('mouseleave', () => {
       opCircle.fill(colors.white);
-      mgmtSquare.fill(colors.white);
+      mgmtBox.fill(colors.white);
       tooltip.visible(false);
       layer.batchDraw();
       const stage = layer.getStage();

@@ -13,21 +13,29 @@ import {
   S2,
   S3,
   S5,
-  CIRCLE_X,
-  CIRCLE_R,
   CMD_L,
   CMD_R,
   ENV_X,
-  S1_MGMT_DY,
   rowY,
   envRows,
+  layoutUnits,
+  plainGlyph,
+  boxHalfWidthAtCentre,
+  type UnitGlyph,
 } from '../layout';
 
+/**
+ * Render channels a–g. S1 attachment points (audit rungs, dependency waves,
+ * resource/coordination rungs, algedonic origin) come from the unit `glyphs`
+ * (default: plain one-level glyphs), so channels meet enlarged holon circles
+ * and rotated holon frames at their outlines in recursive mode.
+ */
 export function renderChannelLayer(
   layer: Konva.Layer,
   system: VsmSystem,
   channels: ChannelVisibility,
-  colors: Palette = COLORS
+  colors: Palette = COLORS,
+  glyphs: UnitGlyph[] = layoutUnits(system, 0)
 ): Record<ChannelId, Konva.Group> {
   const n = system.s1.length;
   const envLen = system.environments.length;
@@ -39,9 +47,14 @@ export function renderChannelLayer(
     .filter((i) => i >= 0);
   const mappedCount = mappedRows.length;
   const rowOfEnv = envRows(system);
-  const lastY = rowY(Math.max(n, 1) - 1);
-  const lastMappedY = rowY(mappedCount > 0 ? mappedRows[mappedCount - 1] : 0);
-  const lastMgmtY = lastMappedY - S1_MGMT_DY;
+  const lastRow = Math.max(n, 1) - 1;
+  const lastY = rowY(lastRow);
+  const lastMappedRow = mappedCount > 0 ? mappedRows[mappedCount - 1] : 0;
+  const lastMappedY = rowY(lastMappedRow);
+  const glyph = (i: number) => glyphs[i] ?? plainGlyph(rowY(i));
+  // Mgmt attachment height of a row: the box centre (square or holon frame)
+  const mgmtY = (i: number) => glyph(i).mgmt.y;
+  const lastMgmtY = mgmtY(lastMappedRow);
   const groups = {} as Record<ChannelId, Konva.Group>;
 
   // Create one group per channel
@@ -96,7 +109,7 @@ export function renderChannelLayer(
     const y = rowY(i);
     groups.b.add(
       new Konva.Line({
-        points: [S3STAR.cx, y, 463, y],
+        points: [S3STAR.cx, y, glyph(i).op.x - glyph(i).op.r - 2, y],
         stroke: colors.red,
         strokeWidth: 2.4,
       })
@@ -111,7 +124,7 @@ export function renderChannelLayer(
     const j = mappedRows[k + 1];
     groups.c.add(
       new Konva.Path({
-        data: wave(CIRCLE_X, rowY(i) + CIRCLE_R, rowY(j) - CIRCLE_R, 4),
+        data: wave(glyph(i).op.x, rowY(i) + glyph(i).op.r, rowY(j) - glyph(j).op.r, 4),
         stroke: colors.s2, // amber/yellow squiggle per vsm.html
         strokeWidth: 2.6,
         fill: null as unknown as string,
@@ -130,7 +143,7 @@ export function renderChannelLayer(
     })
   );
   for (const i of mappedRows) {
-    const my = rowY(i) - S1_MGMT_DY;
+    const my = mgmtY(i);
     groups.d.add(
       new Konva.Line({
         points: [CMD_R, my, CMD_R + 22, my],
@@ -162,11 +175,12 @@ export function renderChannelLayer(
     })
   );
   for (const i of mappedRows) {
-    const my = rowY(i) - S1_MGMT_DY;
-    // rung to management square
+    const my = mgmtY(i);
+    // rung to the management box outline (square or rotated holon frame)
+    const rungX = glyph(i).mgmt.x + boxHalfWidthAtCentre(glyph(i).mgmt) + 2;
     groups.f.add(
       new Konva.Line({
-        points: [621, my, S2.cx, my],
+        points: [rungX, my, S2.cx, my],
         stroke: colors.amber,
         strokeWidth: 3.6,
       })
@@ -179,7 +193,7 @@ export function renderChannelLayer(
   // left edge (~x 330). Two-leg L-shape: horizontal from ops circle left edge
   // to ALG_X, then straight up to S5 mid-level, entering from the left.
   // -------------------------------------------------------------------------
-  const algDotX = CIRCLE_X - CIRCLE_R; // left edge of S1 ops circles
+  const algDotX = glyph(lastRow).op.x - glyph(lastRow).op.r; // left edge of the last S1 ops circle
   const ALG_X = 285; // between env right (~243) and S3* left (~330)
   const algEntryY = S5.y + Math.round(S5.height / 2); // S5 vertical centre
   groups.g.add(

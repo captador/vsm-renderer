@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Recursive mode (`recursive` option / `setRecursive()`): every holon's S1 box is filled with a miniature of its whole child VSM (channels, metasystem, units — same renderers as the top level, with circle and frame positioned exactly as in a one-level rendering (op circle at (CIRCLE_X, rowY), frame at the mgmt square) and rotated so its S3→ops axis lies exactly on that circle→square diagonal (anchored on the S3 bar centre); child S1s fit the parent op circle — enlarged to match the frame box — and the child's S5/S4/S3 bars sit in a rotated solid-white frame at the parent square — the frame deliberately excludes the S2/S3* triangles to stay small; the miniature is clipped to the union of circle and frame so rows never overlap), recursively for `recursionDepth` levels (default 10, `Infinity` allowed); zooming magnifies the miniature vector-crisp like the first level. Inside miniatures, env-bound channels (eye-loops, a, g) are skipped and the environment layer is skipped below `ENV_LAYER_MIN_DEPTH` remaining levels (default 3). Enabling recursive mode auto-enables infinite zoom; unit outlines keep constant width under zoom
+- Recursive mode (`recursive` option / `setRecursive()`): every holon is drawn as a _filled holon glyph_ — an enlarged op circle (`HOLON_OPS_R`) holding the child's S1 units and a management frame holding the child S5/S4/S3 bars, the frame centred on the circle's vertical rotated by `HOLON_ROTATION` (45° clockwise) with the bars running along that axis (S3 next to the circle). The glyph has the same shape and screen orientation at every level, so zooming into any holon looks like the level above; recursion runs for `recursionDepth` levels (default 10, `Infinity` allowed). Geometry comes from one pure recursive layout pass (`layoutUnits()` in `layout/holon.ts`) shared by the renderers, the channel attachment points (audit/coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight, so they always match the drawn shape and neighbouring rows never overlap. Enabling recursive mode auto-enables infinite zoom; unit outlines keep constant width under zoom
 - Infinite zoom (`infiniteZoom` option / `setInfiniteZoom()`): unbounded `zoomIn`/`zoomOut`/wheel zoom beyond `MIN_ZOOM`/`MAX_ZOOM` for exploring deep recursion levels; wheel zoom now stays in sync with the zoom buttons
-- Demo app: "Show all recursion levels" toggle with re-rendering and 11-level sample data
+- Demo app: "Show all recursion levels" toggle with re-rendering, a recursion depth slider (`setRecursionDepth()`) and 11-level sample data
 - Tests for recursive rendering and infinite zoom (`tests/recursion.test.ts`)
 - Complete modular VSM renderer implementation
 - Component-based renderers (Channel, Environment, Metasystem, TopLayer, Units)
@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- S1 unit outlines (op circles, management boxes, connectors) keep a constant screen width under zoom, in all modes
 - Refactored from monolithic to modular architecture
 - Replaced single renderer.ts with component renderers
 - Restructured layout/ into constants.ts and index.ts
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking an environment blob highlights it on the row it is drawn on (its mapped S1 unit's row, or below all S1 rows when unmapped) instead of the row at its position in `environments`
 - TypeScript compilation errors
 - Test import paths
 - ShapeD precision formatting

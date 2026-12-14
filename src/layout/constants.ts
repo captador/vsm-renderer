@@ -101,27 +101,42 @@ export const MIN_ZOOM = 0.1;
 export const DEFAULT_RECURSION_DEPTH = 10;
 
 /**
- * Remaining recursion depth at or above which a miniature still renders its
- * environment layer. Below this the env blobs are sub-pixel noise at the
- * fitted mini scale and are the most shape-heavy layer, so they are skipped
- * ("low recursions" don't draw env for now).
- */
-export const ENV_LAYER_MIN_DEPTH = 3;
-
-/**
- * Vertical padding in canonical pixels around the metasystem bars (S5/S4/S3)
- * for the rotated frame drawn around a miniature's metasystem. Kept small so
- * the box doesn't reach up into the parent S3 bar.
+ * Vertical padding (child-canonical px) around the S5/S4/S3 bars inside the
+ * rotated management frame of a filled holon.
  */
 export const MINI_FRAME_PAD = 12;
 
 /**
- * Horizontal padding for the rotated mini frame — wider than
- * `MINI_FRAME_PAD` so the box is wide enough to show the S3–S4–S5 spine
- * channels and the S3→S2/S3* elbow stubs (the S2/S3* triangles themselves
- * stay outside the frame).
+ * Horizontal padding (child-canonical px) around the S5/S4/S3 bars inside the
+ * rotated management frame of a filled holon. Kept tight: the frame's width
+ * runs across the 45° holon axis, so a wide frame would reach into the
+ * neighbouring S1 rows.
  */
-export const MINI_FRAME_PAD_X = 60;
+export const MINI_FRAME_PAD_X = 12;
+
+/**
+ * Rotation (degrees, clockwise) of a filled holon's axis: the management frame
+ * sits on the op circle's vertical rotated by this angle (up-right of the
+ * circle), and the child metasystem inside the frame runs along that axis
+ * (S5 at the far end, S3 next to the circle). The same angle at every
+ * recursion level.
+ */
+export const HOLON_ROTATION = 45;
+
+/** Radius of a filled holon's op circle (replaces `CIRCLE_R` in recursive mode). */
+export const HOLON_OPS_R = 44;
+
+/**
+ * Scale of the child metasystem inside a filled holon's management frame.
+ * Fixed, so every frame has the same size at every recursion level.
+ */
+export const HOLON_META_SCALE = 0.3;
+
+/** Gap along the holon axis between the op circle and the management frame. */
+export const HOLON_GAP = 10;
+
+/** Inset between the op circle outline and the child S1 units drawn inside it. */
+export const HOLON_OPS_INSET = 3;
 
 /**
  * Numerically safe bounds used instead of `MIN_ZOOM`/`MAX_ZOOM` when

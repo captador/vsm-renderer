@@ -7,11 +7,31 @@ import Konva from 'konva';
 import type { VsmSystem, VsmEvent, EnvBlob } from '../types';
 import { COLORS, lightenHex, type Palette } from '../utils/palette';
 import { blob, envSilhouette, arrowHeadPoints } from '../utils/geometry';
-import { ENV_X, rowY, envRows, totalRows } from '../layout';
+import {
+  ENV_X,
+  CIRCLE_R,
+  rowY,
+  envRows,
+  totalRows,
+  layoutUnits,
+  plainGlyph,
+  type UnitGlyph,
+} from '../layout';
 
 const ENV_BLOB_EX = ENV_X + 40; // right edge of env blob (used for eye-loops)
 const EYE_CX = 462; // left edge of eye-loop (near circle left)
 const EYE_GAP = 11; // vertical gap at circle / blob edge
+
+/** Half-chord of an op circle at ±EYE_GAP — where an eye-loop meets its outline. */
+const eyeChord = (r: number) => Math.sqrt(Math.max(r * r - EYE_GAP * EYE_GAP, 0));
+
+/**
+ * Circle-side x of the eye-loops of a unit: EYE_CX for a plain op circle,
+ * shifted out by the same clearance for an enlarged holon circle.
+ */
+function eyeX(g: UnitGlyph): number {
+  return EYE_CX - (eyeChord(g.op.r) - eyeChord(CIRCLE_R));
+}
 
 function handleFutureEnvClick(emit: (e: VsmEvent) => void, id: string): () => void {
   return () => emit({ type: 'click:futureEnv', id });
@@ -30,7 +50,7 @@ export function renderEnvironmentLayer(
   system: VsmSystem,
   emit: (e: VsmEvent) => void,
   colors: Palette = COLORS,
-  opts?: { eyeLoops?: boolean }
+  glyphs: UnitGlyph[] = layoutUnits(system, 0)
 ): void {
   const n = system.s1.length;
   const envLen = system.environments.length;
@@ -167,21 +187,18 @@ export function renderEnvironmentLayer(
   layer.add(envGroup);
 
   // --- Eye-loops: only for env blobs explicitly mapped to an S1 unit ---
-  // Skipped inside recursion miniatures (opts.eyeLoops === false): the env
-  // column is clipped out of the holon's ops box, so the loop arrows would
-  // dangle into it.
-  if (opts?.eyeLoops === false) return;
   const eyeGroup = new Konva.Group({ opacity: 0.85 });
   for (let i = 0; i < envLen; i++) {
     if (rowOfEnv[i] >= n) continue; // unmapped slice — no connection to S1
     const y = rowY(rowOfEnv[i]);
+    const eyeCx = eyeX(glyphs[rowOfEnv[i]] ?? plainGlyph(y));
 
     // Upper arc: circle → env blob (input / attenuator)
     eyeGroup.add(
       new Konva.Path({
         data:
-          `M ${EYE_CX} ${y - EYE_GAP} ` +
-          `C ${EYE_CX - 36} ${y - 41} ` +
+          `M ${eyeCx} ${y - EYE_GAP} ` +
+          `C ${eyeCx - 36} ${y - 41} ` +
           `${ENV_BLOB_EX + 36} ${y - 41} ` +
           `${ENV_BLOB_EX} ${y - EYE_GAP}`,
         stroke: colors.navy,
@@ -197,8 +214,8 @@ export function renderEnvironmentLayer(
         data:
           `M ${ENV_BLOB_EX} ${y + EYE_GAP} ` +
           `C ${ENV_BLOB_EX + 36} ${y + 41} ` +
-          `${EYE_CX - 36} ${y + 41} ` +
-          `${EYE_CX} ${y + EYE_GAP}`,
+          `${eyeCx - 36} ${y + 41} ` +
+          `${eyeCx} ${y + EYE_GAP}`,
         stroke: colors.navy,
         strokeWidth: 1.8,
         fill: null as unknown as string,
@@ -229,7 +246,7 @@ export function renderEnvironmentLayer(
     eyeGroup.add(
       new Konva.Line({
         points: arrowHeadPoints(
-          EYE_CX,
+          eyeCx,
           y + EYE_GAP,
           Math.atan2(EYE_GAP - 41, 36),
           arrowSize,

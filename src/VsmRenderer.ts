@@ -19,19 +19,16 @@ import {
   MIN_INF_ZOOM,
   DEFAULT_RECURSION_DEPTH,
   rowY,
+  envRows,
   S5,
   S4,
   S3,
   S3STAR,
   S2,
-  CIRCLE_X,
-  CIRCLE_R,
-  SQ_CX,
-  SQ_W,
-  SQ_H,
-  S1_MGMT_DY,
   ENV_X,
   SPINE_X,
+  layoutUnits,
+  type UnitGlyph,
 } from './layout';
 import { renderEnvironmentLayer } from './renderers/EnvironmentRenderer';
 import { renderChannelLayer } from './renderers/ChannelRenderer';
@@ -99,6 +96,12 @@ export class VsmRenderer {
   private infiniteZoom: boolean;
   /** True when infiniteZoom was switched on automatically by recursive mode. */
   private infiniteZoomAuto: boolean;
+
+  /**
+   * Geometry of the current S1 units (plain or filled-holon glyphs), from the
+   * last render — shared by the layer renderers and the selection highlight.
+   */
+  private unitGlyphs: UnitGlyph[] = [];
 
   // Drill-down breadcrumb stack (ancestor systems, outermost first)
   private _path: VsmSystem[] = [];
@@ -341,12 +344,12 @@ export class VsmRenderer {
 
   /**
    * Toggle recursive rendering: show all recursion levels at once inside
-   * every holon, instead of only via drill-down. When on, each holon's
-   * round S1 box is filled with its child S1 units (recursively, up to
-   * {@link setRecursionDepth}), its rectangular management box is filled
-   * with the child metasystem shapes, and S2/S3\* are drawn between the two
-   * boxes. Re-renders the diagram. Drill-down/up navigation keeps working
-   * in this mode. Default `false`.
+   * every holon, instead of only via drill-down. When on, each holon's op
+   * circle holds its child S1 units (recursively, up to
+   * {@link setRecursionDepth}) and its management box — rotated 45° on the
+   * circle's axis — holds the child metasystem. Every level uses the same
+   * holon shape. Re-renders the diagram. Drill-down/up navigation keeps
+   * working in this mode. Default `false`.
    *
    * Enabling recursive mode also switches on infinite zoom (see
    * {@link setInfiniteZoom}) — deep nesting levels are sub-pixel at the
@@ -559,8 +562,22 @@ export class VsmRenderer {
     const n = this.system.s1.length;
     if (n === 0) return;
 
+    // Unit geometry for this render: one pure layout pass over the system
+    // tree (filled holons in recursive mode), shared by all layers and by the
+    // selection highlight
+    const recursion = this.recursive
+      ? { depth: this.recursionDepth, channels: this.channels }
+      : undefined;
+    this.unitGlyphs = layoutUnits(this.system, recursion?.depth ?? 0);
+
     // Render each layer using component renderers
-    renderEnvironmentLayer(this.layers.env, this.system, (e) => this.emitEvent(e), this.colors);
+    renderEnvironmentLayer(
+      this.layers.env,
+      this.system,
+      (e) => this.emitEvent(e),
+      this.colors,
+      this.unitGlyphs
+    );
     this.renderChannelsLayer();
     renderMetasystemLayer(this.layers.meta, this.system, (e) => this.emitEvent(e), this.colors);
     renderUnitsLayer(
@@ -568,7 +585,8 @@ export class VsmRenderer {
       this.system,
       (e) => this.emitEvent(e),
       this.colors,
-      this.recursive ? { depth: this.recursionDepth, channels: this.channels } : undefined
+      recursion,
+      this.unitGlyphs
     );
     renderTopLayer(this.layers.top, this.colors);
 
@@ -593,7 +611,8 @@ export class VsmRenderer {
       this.layers.channels,
       this.system,
       this.channels,
-      this.colors
+      this.colors,
+      this.unitGlyphs
     );
 
     // Update our channel group references
@@ -724,16 +743,35 @@ export class VsmRenderer {
         this.applySelection([selPoly([S2.cx - 30, S2.botY, S2.cx + 30, S2.botY, S2.cx, S2.topY])]);
         break;
       case 'click:s1': {
-        const y = rowY(event.index);
-        const my = y - S1_MGMT_DY;
+        // Outline exactly what was drawn: plain unit or filled holon glyph
+        const g = this.unitGlyphs[event.index];
+        if (!g) break;
+        const m = g.mgmt;
         this.applySelection([
-          selCircle(CIRCLE_X, y, CIRCLE_R),
-          selRect(SQ_CX - SQ_W / 2, my - SQ_H / 2, SQ_W, SQ_H),
+          selCircle(g.op.x, g.op.y, g.op.r),
+          new Konva.Rect({
+            x: m.x,
+            y: m.y,
+            width: m.w + P * 2,
+            height: m.h + P * 2,
+            offsetX: m.w / 2 + P,
+            offsetY: m.h / 2 + P,
+            rotation: m.rotation,
+            cornerRadius: (g.fill ? 6 : 7) + P,
+            stroke: STROKE,
+            strokeWidth: SW,
+            dash: DASH,
+            listening: false,
+          }),
         ]);
         break;
       }
       case 'click:env': {
-        const y = rowY(event.index);
+        // event.index is the blob's position in system.environments; the
+        // blob is drawn on the row of the S1 unit it maps to (s1Id), or below
+        // all S1 rows when unmapped — highlight it where it is drawn
+        const row = envRows(this.system)[event.index] ?? event.index;
+        const y = rowY(row);
         this.applySelection([
           new Konva.Ellipse({
             x: ENV_X,

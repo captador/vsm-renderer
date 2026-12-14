@@ -2,9 +2,12 @@
  * Recursive rendering + infinite zoom — tests
  *
  * Covers:
- * - renderHolonFill()/renderUnitsLayer() filling holons with a miniature of
- *   the child VSM (same layer renderers as the top level, fitted + clipped to
- *   the unit box) in recursive mode, down to `depth` levels
+ * - layoutUnits(): the pure, recursive glyph layout — exact 45° holon axis,
+ *   child content fitted into circle and frame, same glyph at every level,
+ *   no overlaps between neighbouring rows
+ * - renderOpsWindow()/renderMetaWindow()/renderUnitsLayer() drawing filled
+ *   holons from that layout, down to `depth` levels
+ * - channels, eye-loops and the selection highlight following the glyphs
  * - VsmRenderer API: setRecursive / setRecursionDepth / setInfiniteZoom
  * - recursive mode auto-enabling infinite zoom (deep levels are sub-pixel at
  *   the default MAX_ZOOM clamp otherwise)
@@ -16,8 +19,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { VsmRenderer } from '../src/VsmRenderer';
 import { renderUnitsLayer } from '../src/renderers/UnitsRenderer';
-import { renderHolonFill, holonMiniGeometry } from '../src/renderers/RecursionRenderer';
+import { renderOpsWindow, renderMetaWindow } from '../src/renderers/RecursionRenderer';
 import { renderEnvironmentLayer } from '../src/renderers/EnvironmentRenderer';
+import { renderChannelLayer } from '../src/renderers/ChannelRenderer';
 import type { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../src/types';
 import { COLORS } from '../src/utils/palette';
 import {
@@ -26,18 +30,42 @@ import {
   DEFAULT_RECURSION_DEPTH,
   MAX_INF_ZOOM,
   MIN_INF_ZOOM,
-  ENV_LAYER_MIN_DEPTH,
-  MINI_FRAME_PAD,
-  MINI_FRAME_PAD_X,
   CIRCLE_X,
   CIRCLE_R,
   SQ_CX,
+  SQ_W,
+  SQ_H,
   S1_MGMT_DY,
   S5,
+  S4,
   S3,
   S2,
   S3STAR,
   ROW_0,
+  HOLON_ROTATION,
+  HOLON_OPS_R,
+  HOLON_META_SCALE,
+  HOLON_GAP,
+  HOLON_OPS_INSET,
+  HOLON_AXIS_D,
+  HOLON_FRAME_W,
+  HOLON_FRAME_H,
+  META_BOX,
+  rowY,
+  layoutUnits,
+  layoutUnit,
+  plainGlyph,
+  applySimilarity,
+  rotate,
+  boxCorners,
+  boxBounds,
+  boxHalfWidthAtCentre,
+  glyphOutline,
+  enclosingCircle,
+  type BoxGeom,
+  type CircleGeom,
+  type Pt,
+  type UnitGlyph,
 } from '../src/layout';
 
 // ============================================================================
@@ -82,6 +110,8 @@ const registry = vi.hoisted(() => ({
   shapes: 0,
   rects: [] as Array<Record<string, unknown>>,
   circles: [] as Array<Record<string, unknown>>,
+  lines: [] as number[][],
+  paths: [] as string[],
 }));
 
 vi.mock('konva', () => {
@@ -124,8 +154,9 @@ vi.mock('konva', () => {
 
   class Path {
     fill = vi.fn();
-    constructor(_opts?: object) {
+    constructor(opts?: { data?: string }) {
       registry.shapes++;
+      registry.paths.push(opts?.data ?? '');
     }
   }
   class Rect {
@@ -149,8 +180,9 @@ vi.mock('konva', () => {
   }
   class Line {
     fill = vi.fn();
-    constructor(_opts?: object) {
+    constructor(opts?: { points?: number[] }) {
       registry.shapes++;
+      registry.lines.push(opts?.points ?? []);
     }
   }
   class Text {
@@ -260,28 +292,6 @@ function mockLayer() {
   return new (Konva as unknown as { Layer: new () => Konva.Layer }).Layer();
 }
 
-/**
- * Expected miniature geometry for a 1-S1-row child (the makeChain fixture),
- * derived from the public layout constants — mirrors holonMiniGeometry().
- * The frame centre sits at circle centre + (SQ_DX, SQ_DY) — the same
- * circle→square diagonal a one-level rendering uses.
- */
-function expectedMiniGeom() {
-  const sqDx = SQ_CX - CIRCLE_X;
-  const sqDy = -S1_MGMT_DY;
-  const metaCX = S5.x + S5.width / 2;
-  const metaCY = (S5.y + S3.y + S3.height) / 2;
-  const fit = Math.hypot(sqDx, sqDy) / Math.hypot(metaCX - CIRCLE_X, metaCY - ROW_0);
-  const rotationDeg =
-    ((Math.atan2(sqDy, sqDx) - Math.atan2(metaCY - ROW_0, metaCX - CIRCLE_X)) * 180) / Math.PI;
-  const metaW = S5.width + 2 * MINI_FRAME_PAD_X;
-  const metaH = S3.y + S3.height - S5.y + 2 * MINI_FRAME_PAD;
-  const rad = (rotationDeg * Math.PI) / 180;
-  const frameW = (metaW * Math.abs(Math.cos(rad)) + metaH * Math.abs(Math.sin(rad))) * fit;
-  const opsR = Math.max(CIRCLE_R, frameW / 2);
-  return { sqDx, sqDy, metaCX, metaCY, fit, rotationDeg, metaW, metaH, frameW, opsR };
-}
-
 function lastScaleX(): number {
   const calls = mockStage.scale.mock.calls as Array<[{ x: number }]>;
   return calls[calls.length - 1][0].x;
@@ -292,6 +302,8 @@ beforeEach(() => {
   registry.shapes = 0;
   registry.rects.length = 0;
   registry.circles.length = 0;
+  registry.lines.length = 0;
+  registry.paths.length = 0;
   Object.keys(mockStageHandlers).forEach((k) => delete mockStageHandlers[k]);
   vi.clearAllMocks();
   mockStage.on.mockImplementation((event: string, handler: Function) => {
@@ -307,230 +319,303 @@ beforeEach(() => {
 });
 
 // ============================================================================
-// renderHolonFill — miniature of the child VSM inside the holon box
+// Glyph layout — pure geometry (layout/holon.ts)
 // ============================================================================
 
-describe('renderHolonFill()', () => {
-  it('returns false and draws nothing for a non-holon unit', () => {
-    const parent = { add: vi.fn() };
-    const filled = renderHolonFill(
-      parent as unknown as Konva.Container,
-      makeUnit('plain'),
-      490,
-      380,
-      {
-        depth: 10,
-        channels: ALL_CHANNELS,
-        colors: COLORS,
-      }
-    );
-    expect(filled).toBe(false);
-    expect(registry.shapes).toBe(0);
-    expect(registry.groups.length).toBe(0);
-  });
+/** Gap between a (rotated) box and a circle; negative when they overlap. */
+function boxCircleGap(b: BoxGeom, c: CircleGeom): number {
+  const p = rotate({ x: c.x - b.x, y: c.y - b.y }, -b.rotation);
+  const dx = Math.max(0, Math.abs(p.x) - b.w / 2);
+  const dy = Math.max(0, Math.abs(p.y) - b.h / 2);
+  return Math.hypot(dx, dy) - c.r;
+}
 
-  it('returns false and draws nothing when depth is 0, even for a holon', () => {
-    const parent = { add: vi.fn() };
-    const filled = renderHolonFill(
-      parent as unknown as Konva.Container,
-      makeUnit('h', makeChain(3)),
-      490,
-      380,
-      { depth: 0, channels: ALL_CHANNELS, colors: COLORS }
-    );
-    expect(filled).toBe(false);
-    expect(registry.shapes).toBe(0);
+/** Separating-axis test for two (rotated) boxes. */
+function boxesSeparated(a: BoxGeom, b: BoxGeom): boolean {
+  const ca = boxCorners(a);
+  const cb = boxCorners(b);
+  const axes = [a.rotation, a.rotation + 90, b.rotation, b.rotation + 90].map((deg) =>
+    rotate({ x: 1, y: 0 }, deg)
+  );
+  return axes.some((ax) => {
+    const pa = ca.map((p) => p.x * ax.x + p.y * ax.y);
+    const pb = cb.map((p) => p.x * ax.x + p.y * ax.y);
+    return Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa);
   });
+}
 
-  it('fills a holon with a full miniature diagram (many shapes + clip/inner groups)', () => {
-    const parent = { add: vi.fn() };
-    const filled = renderHolonFill(
-      parent as unknown as Konva.Container,
-      makeUnit('h', makeChain(3)),
-      490,
-      380,
-      { depth: ENV_LAYER_MIN_DEPTH, channels: ALL_CHANNELS, colors: COLORS }
-    );
-    expect(filled).toBe(true);
-    // a whole mini VSM: env blobs, channels, metasystem bars/triangles, units
-    expect(registry.shapes).toBeGreaterThan(50);
-    expect(registry.groups.length).toBeGreaterThan(10);
-  });
+/** Distance of point p from the line through a with direction (unit) d. */
+function offAxis(p: Pt, a: Pt, d: Pt): number {
+  return Math.abs((p.x - a.x) * d.y - (p.y - a.y) * d.x);
+}
 
-  it('positions circle and box like a one-level rendering, box centre exactly on the circle→square diagonal', () => {
-    const parent = { add: vi.fn() };
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(3)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
+/** Unit vector of the holon axis (circle → frame). */
+const AXIS = rotate({ x: 0, y: -1 }, HOLON_ROTATION);
+
+describe('layoutUnits() — plain glyphs', () => {
+  it('lays out plain units exactly like a one-level rendering', () => {
+    const glyphs = layoutUnits(makeSystem('p', [makeUnit('a'), makeUnit('b')]), 10);
+    glyphs.forEach((g, i) => {
+      expect(g.fill).toBeUndefined();
+      expect(g.op).toEqual({ x: CIRCLE_X, y: rowY(i), r: CIRCLE_R });
+      expect(g.mgmt).toEqual({
+        x: SQ_CX,
+        y: rowY(i) - S1_MGMT_DY,
+        w: SQ_W,
+        h: SQ_H,
+        rotation: 0,
+      });
     });
-    const g = expectedMiniGeom();
-    // the inner content group carries the computed rotation + fit scale
-    const inner = registry.groups.find(
-      (gr) => typeof gr.opts?.rotation === 'number' && typeof gr.opts?.scaleX === 'number'
-    );
-    expect(inner).toBeDefined();
-    expect(inner!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
-    expect(inner!.opts?.scaleX as number).toBeCloseTo(g.fit, 9);
-    expect(inner!.opts?.scaleX as number).toBeLessThan(1); // fitted so the holon fits the boxes
-    expect(g.rotationDeg).toBeGreaterThan(0); // clockwise, acute (≈40–45° depending on row count)
-    expect(g.rotationDeg).toBeLessThan(90);
-    // the frame (metasystem box) group sits at the mapped metasystem bbox
-    // centre, exactly at circle centre + (SQ_DX, SQ_DY) — the one-level
-    // circle→square diagonal, i.e. the box centre is aligned with the ops circle
-    const frame = registry.groups.find((gr) => gr.opts?.name === 'holon-frame');
-    expect(frame).toBeDefined();
-    expect(frame!.opts?.x as number).toBeCloseTo(490 + g.sqDx, 9);
-    expect(frame!.opts?.y as number).toBeCloseTo(380 + g.sqDy, 9);
-    expect(frame!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
-    // mapping the canonical metasystem bbox centre through the mini transform
-    // lands exactly on that same diagonal point (the frame group origin)
-    const rad = (g.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const mx = 490 + g.fit * ((g.metaCX - CIRCLE_X) * cos - (g.metaCY - ROW_0) * sin);
-    const my = 380 + g.fit * ((g.metaCX - CIRCLE_X) * sin + (g.metaCY - ROW_0) * cos);
-    expect(mx).toBeCloseTo(490 + g.sqDx, 9);
-    expect(my).toBeCloseTo(380 + g.sqDy, 9);
-    expect(registry.shapes).toBeGreaterThan(50);
   });
 
-  it('anchors the child ops column on S1 rows only (unmapped env slices do not shift it)', () => {
-    const parent = { add: vi.fn() };
+  it('depth 0 keeps holons plain (no fill)', () => {
+    const [g] = layoutUnits(makeChain(3), 0);
+    expect(g.fill).toBeUndefined();
+    expect(g).toEqual(plainGlyph(ROW_0));
+  });
+
+  it('fills exactly `depth` levels of a deep chain', () => {
+    const filledLevels = (g: UnitGlyph): number => (g.fill ? 1 + filledLevels(g.fill.units[0]) : 0);
+    expect(filledLevels(layoutUnits(makeChain(12), 3)[0])).toBe(3);
+    expect(filledLevels(layoutUnits(makeChain(12), 10)[0])).toBe(10);
+    expect(filledLevels(layoutUnits(makeChain(12), Infinity)[0])).toBe(12);
+  });
+});
+
+describe('layoutUnits() — filled holon glyph', () => {
+  const childOf = (rows: number) =>
+    makeSystem(
+      `c${rows}`,
+      Array.from({ length: rows }, (_, k) => makeUnit(`r${rows}-${k}`, makeChain(2)))
+    );
+
+  it.each([1, 2, 5])('frame and circle share the exact %s-row-independent 45° axis', (rows) => {
+    const [g] = layoutUnits(makeSystem('t', [makeUnit('h', childOf(rows))]), 3);
+    expect(HOLON_ROTATION).toBe(45);
+    // op circle keeps the one-level position, enlarged
+    expect(g.op).toEqual({ x: CIRCLE_X, y: ROW_0, r: HOLON_OPS_R });
+    // frame centre on the circle's vertical rotated 45° clockwise
+    expect(g.mgmt.x - g.op.x).toBeCloseTo(HOLON_AXIS_D * Math.SQRT1_2, 9);
+    expect(g.mgmt.y - g.op.y).toBeCloseTo(-HOLON_AXIS_D * Math.SQRT1_2, 9);
+    expect(g.mgmt.rotation).toBe(HOLON_ROTATION);
+    expect(g.fill!.meta.rotation).toBe(HOLON_ROTATION);
+    // same frame size whatever the child looks like
+    expect(g.mgmt.w).toBeCloseTo(HOLON_FRAME_W, 9);
+    expect(g.mgmt.h).toBeCloseTo(HOLON_FRAME_H, 9);
+  });
+
+  it('maps the child metasystem along the axis: S5 far end, S3 next to the circle', () => {
+    const [g] = layoutUnits(makeChain(3), 3);
+    const meta = g.fill!.meta;
+    const barCentre = (b: { x: number; y: number; width: number; height: number }) =>
+      applySimilarity(meta, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const s5 = barCentre(S5);
+    const s4 = barCentre(S4);
+    const s3 = barCentre(S3);
+    // all bar centres on the circle→frame axis
+    for (const p of [s5, s4, s3]) expect(offAxis(p, g.op, AXIS)).toBeLessThan(1e-9);
+    // ordered along the axis: circle < S3 < S4 < S5
+    const along = (p: Pt) => (p.x - g.op.x) * AXIS.x + (p.y - g.op.y) * AXIS.y;
+    expect(along(s3)).toBeGreaterThan(g.op.r);
+    expect(along(s4)).toBeGreaterThan(along(s3));
+    expect(along(s5)).toBeGreaterThan(along(s4));
+    // the child metasystem box fills the frame exactly
+    const c = applySimilarity(meta, {
+      x: META_BOX.x + META_BOX.width / 2,
+      y: META_BOX.y + META_BOX.height / 2,
+    });
+    expect(c.x).toBeCloseTo(g.mgmt.x, 9);
+    expect(c.y).toBeCloseTo(g.mgmt.y, 9);
+    expect(META_BOX.width * meta.scale).toBeCloseTo(g.mgmt.w, 9);
+    expect(META_BOX.height * meta.scale).toBeCloseTo(g.mgmt.h, 9);
+  });
+
+  it.each([1, 2, 5])('fits every %s-row child S1 unit inside the op circle', (rows) => {
+    const [g] = layoutUnits(makeSystem('t', [makeUnit('h', childOf(rows))]), 3);
+    const fill = g.fill!;
+    // the enclosing circle of the child's S1 glyphs is centred on the op circle
+    const centre = applySimilarity(fill.ops, fill.opsClip);
+    expect(centre.x).toBeCloseTo(g.op.x, 9);
+    expect(centre.y).toBeCloseTo(g.op.y, 9);
+    for (const u of fill.units) {
+      for (const p of glyphOutline(u)) {
+        const q = applySimilarity(fill.ops, p);
+        expect(Math.hypot(q.x - g.op.x, q.y - g.op.y)).toBeLessThanOrEqual(
+          HOLON_OPS_R - HOLON_OPS_INSET + 1e-6
+        );
+      }
+    }
+  });
+
+  it('every level has the same glyph shape and screen orientation (self-similar)', () => {
+    const [top] = layoutUnits(makeChain(6), 6);
+    let g = top;
+    let screenRotation = 0;
+    for (let level = 0; level < 6; level++) {
+      // same shape, in its own diagram's coordinates
+      expect(g.op.r).toBe(HOLON_OPS_R);
+      expect(g.mgmt.rotation).toBe(HOLON_ROTATION);
+      expect(g.mgmt.x - g.op.x).toBeCloseTo(top.mgmt.x - top.op.x, 9);
+      expect(g.mgmt.y - g.op.y).toBeCloseTo(top.mgmt.y - top.op.y, 9);
+      // ...and the op windows add no rotation, so on screen it is the same too
+      expect(screenRotation).toBe(0);
+      screenRotation += g.fill!.ops.rotation;
+      g = g.fill!.units[0];
+    }
+  });
+
+  it('unmapped env slices of the child do not change the layout', () => {
+    const plain = layoutUnits(makeChain(2), 3)[0];
     const child = makeChain(1);
     child.environments.push({ id: 'unmapped-slice', s1Id: '' });
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', child), 490, 380, {
-      depth: 1,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
-    });
-    const inner = registry.groups.find(
-      (gr) => typeof gr.opts?.rotation === 'number' && typeof gr.opts?.scaleX === 'number'
+    const withSlice = layoutUnit(makeUnit('u-2', child), ROW_0, 3);
+    expect(withSlice.op).toEqual(plain.op);
+    expect(withSlice.mgmt).toEqual(plain.mgmt);
+    expect(withSlice.fill!.ops).toEqual(plain.fill!.ops);
+  });
+
+  it('neighbouring filled holons never overlap, and the frame clears S3 and S2', () => {
+    const glyphs = layoutUnits(
+      makeSystem('col', [
+        makeUnit('a', makeChain(2)),
+        makeUnit('b', makeChain(2)),
+        makeUnit('c', makeChain(2)),
+      ]),
+      3
     );
-    // single S1 row → ops anchor is ROW_0, not shifted down by the env slice row
-    expect(inner!.opts?.offsetY as number).toBe(ROW_0);
+    const MIN_GAP = 4;
+    for (let i = 0; i < glyphs.length; i++) {
+      const g = glyphs[i];
+      // circle ↔ own frame: separated by the axis gap
+      expect(boxCircleGap(g.mgmt, g.op)).toBeGreaterThanOrEqual(HOLON_GAP - 1e-9);
+      for (let j = 0; j < glyphs.length; j++) {
+        if (i === j) continue;
+        const h = glyphs[j];
+        expect(boxCircleGap(g.mgmt, h.op)).toBeGreaterThan(MIN_GAP);
+        expect(Math.hypot(g.op.x - h.op.x, g.op.y - h.op.y) - g.op.r - h.op.r).toBeGreaterThan(
+          MIN_GAP
+        );
+        expect(boxesSeparated(g.mgmt, h.mgmt)).toBe(true);
+      }
+    }
+    // the top frame stays below the parent S3 bar and left of the S2 triangle
+    const b = boxBounds(glyphs[0].mgmt);
+    expect(b.y0).toBeGreaterThan(S3.y + S3.height + MIN_GAP);
+    expect(Math.max(...glyphs.map((g) => boxBounds(g.mgmt).x1))).toBeLessThan(S2.cx - 30);
   });
 
-  it('sizes the rotated frame to the S5/S4/S3 bars only (S2/S3* excluded)', () => {
-    const parent = { add: vi.fn() };
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(3)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
-    });
-    const box = registry.rects.find((r) => r.name === 'holon-box');
-    expect(box).toBeDefined();
-
-    // The frame hugs the mapped metasystem bbox (bars + frame padding),
-    // fitted by the mini scale — derived here from the public constants.
-    const g = expectedMiniGeom();
-    expect(box!.width as number).toBeCloseTo(g.metaW * g.fit, 9);
-    expect(box!.height as number).toBeCloseTo(g.metaH * g.fit, 9);
-    // centred in the frame group (aligned with the ops circle on the diagonal)
-    expect(box!.x as number).toBeCloseTo((-g.metaW * g.fit) / 2, 9);
-    expect(box!.y as number).toBeCloseTo((-g.metaH * g.fit) / 2, 9);
-    // wide enough to show the S3–S4–S5 spine channels: wider than the bars alone
-    expect(box!.width as number).toBeGreaterThan(S5.width * g.fit);
-    // ...and it is clearly smaller than a frame that would also wrap S2/S3*
-    const oldMetaW = S2.cx + 30 - (S3STAR.cx - 30);
-    const oldMetaH = S2.botY - S5.y;
-    const oldWidth = (oldMetaW + oldMetaH) * Math.SQRT1_2 * g.fit;
-    expect(box!.width as number).toBeLessThan(oldWidth * 0.75);
-    // solid white background, not translucent
-    expect(box!.fill).toBe(COLORS.white);
-    expect(box!.opacity ?? 1).toBe(1);
-  });
-
-  it('disables env-bound channels (a, g) and eye-loops inside the miniature', () => {
-    const parent = { add: vi.fn() };
-    const allOn: ChannelVisibility = {
-      a: true,
-      b: true,
-      c: true,
-      d: true,
-      e: true,
-      f: true,
-      g: true,
-    };
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(3)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH,
-      channels: allOn,
-      colors: COLORS,
-    });
-    // channel groups are the groups with a boolean `visible` opt, in order a..g
-    // per recursion level; the top miniature's seven come first
-    const channelGroups = registry.groups
-      .filter((g) => typeof g.opts?.visible === 'boolean')
-      .slice(0, 7);
-    expect(channelGroups.length).toBe(7);
-    expect(channelGroups[0].opts?.visible).toBe(false); // a — env overlaps
-    expect(channelGroups[6].opts?.visible).toBe(false); // g — algedonic from env column
-    expect(channelGroups[1].opts?.visible).toBe(true); // b stays on
-    // eye-loops (the opacity-0.85 group) are skipped inside minis…
-    expect(registry.groups.some((g) => g.opts?.opacity === 0.85)).toBe(false);
-    // …but still rendered by the top-level environment layer
-    registry.groups.length = 0;
-    renderEnvironmentLayer(
-      { add: vi.fn() } as unknown as Konva.Layer,
-      makeChain(1),
-      vi.fn(),
-      COLORS
+  it('a plain unit next to filled holons does not overlap them either', () => {
+    const glyphs = layoutUnits(
+      makeSystem('mix', [
+        makeUnit('a', makeChain(2)),
+        makeUnit('leaf'),
+        makeUnit('c', makeChain(2)),
+      ]),
+      3
     );
-    expect(registry.groups.some((g) => g.opts?.opacity === 0.85)).toBe(true);
+    const leaf = glyphs[1];
+    for (const h of [glyphs[0], glyphs[2]]) {
+      expect(boxCircleGap(leaf.mgmt, h.op)).toBeGreaterThan(0);
+      expect(boxCircleGap(h.mgmt, leaf.op)).toBeGreaterThan(0);
+      expect(boxesSeparated(leaf.mgmt, h.mgmt)).toBe(true);
+    }
+  });
+});
+
+describe('enclosingCircle()', () => {
+  it('returns the diameter circle for two points and the circumcircle for a triangle', () => {
+    const two = enclosingCircle([
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ]);
+    expect(two.x).toBeCloseTo(5, 9);
+    expect(two.r).toBeCloseTo(5, 9);
+    const h = Math.sqrt(3) * 5;
+    const tri = enclosingCircle([
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 5, y: h },
+    ]);
+    expect(tri.r).toBeCloseTo(10 / Math.sqrt(3), 9);
   });
 
-  it('skips the environment layer below ENV_LAYER_MIN_DEPTH remaining levels', () => {
-    const envGroupCount = () =>
-      registry.groups.filter(
-        (g) => g.opts?.name === 'futureEnv' || /^env-\d+$/.test(String(g.opts?.name ?? ''))
-      ).length;
+  it('encloses every point of a larger set', () => {
+    const pts = Array.from({ length: 200 }, (_, k) => ({
+      x: Math.sin(k * 12.9898) * 50,
+      y: Math.cos(k * 78.233) * 120,
+    }));
+    const c = enclosingCircle(pts);
+    for (const p of pts) expect(Math.hypot(p.x - c.x, p.y - c.y)).toBeLessThanOrEqual(c.r + 1e-6);
+  });
+});
+
+// ============================================================================
+// Holon windows — child units in the op circle, child metasystem in the frame
+// ============================================================================
+
+describe('renderOpsWindow() / renderMetaWindow()', () => {
+  const opts = { channels: ALL_CHANNELS, colors: COLORS };
+
+  it('op window: carries the ops transform + circle clip and draws the child S1 units', () => {
+    const [g] = layoutUnits(makeChain(3), 3);
     const parent = { add: vi.fn() };
-
-    // Below the threshold: no env groups at all, at any recursion level
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(8)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH - 1,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
+    renderOpsWindow(parent as unknown as Konva.Container, g.fill!, opts);
+    const win = registry.groups.find((gr) => gr.opts?.name === 'holon-ops');
+    expect(win).toBeDefined();
+    expect(parent.add).toHaveBeenCalledTimes(1);
+    expect(win!.opts).toMatchObject({
+      x: g.fill!.ops.x,
+      y: g.fill!.ops.y,
+      rotation: 0,
+      scaleX: g.fill!.ops.scale,
+      offsetX: g.fill!.ops.offsetX,
+      offsetY: g.fill!.ops.offsetY,
+      listening: false,
     });
-    expect(envGroupCount()).toBe(0);
-
-    // At the threshold: exactly one level renders env (futureEnv + one env blob)
-    registry.groups.length = 0;
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(8)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
-    });
-    expect(envGroupCount()).toBe(2);
-
-    // One level deeper: two levels render env
-    registry.groups.length = 0;
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(8)), 490, 380, {
-      depth: ENV_LAYER_MIN_DEPTH + 1,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
-    });
-    expect(envGroupCount()).toBe(4);
+    expect(typeof win!.opts?.clipFunc).toBe('function');
+    // child unit drawn (and, recursively, the grandchild's)
+    expect(registry.circles.filter((c) => c.name === 's1-op-0').length).toBe(3);
   });
 
-  it('deeper depth renders more recursion levels (depth 10 on a 12-chain > depth 3)', () => {
-    const parent = { add: vi.fn() };
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(12)), 490, 380, {
-      depth: 3,
-      channels: ALL_CHANNELS,
+  it('op window: only channel c inside the circle, no environment layer', () => {
+    const [g] = layoutUnits(makeChain(3), 1);
+    renderOpsWindow({ add: vi.fn() } as unknown as Konva.Container, g.fill!, {
+      channels: { ...ALL_CHANNELS, g: true },
       colors: COLORS,
     });
-    const shapesAt3 = registry.shapes;
-    const groupsAt3 = registry.groups.length;
-    registry.shapes = 0;
-    registry.groups.length = 0;
-    renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(12)), 490, 380, {
-      depth: 10,
-      channels: ALL_CHANNELS,
-      colors: COLORS,
+    const channelGroups = registry.groups.filter((gr) => typeof gr.opts?.visible === 'boolean');
+    expect(channelGroups.map((gr) => gr.opts?.visible)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(
+      registry.groups.some((gr) => gr.opts?.name === 'futureEnv' || gr.opts?.opacity === 0.85)
+    ).toBe(false);
+  });
+
+  it('frame window: carries the meta transform, clipped to the S5/S4/S3 bars', () => {
+    const [g] = layoutUnits(makeChain(3), 3);
+    renderMetaWindow({ add: vi.fn() } as unknown as Konva.Container, g.fill!, opts);
+    const win = registry.groups.find((gr) => gr.opts?.name === 'holon-meta');
+    expect(win!.opts).toMatchObject({
+      x: g.mgmt.x,
+      y: g.mgmt.y,
+      rotation: HOLON_ROTATION,
+      scaleX: HOLON_META_SCALE,
+      clipX: S5.x,
+      clipY: S5.y,
+      clipWidth: S5.width,
+      clipHeight: S3.y + S3.height - S5.y,
+      listening: false,
     });
-    expect(registry.shapes).toBeGreaterThan(shapesAt3);
-    expect(registry.groups.length).toBeGreaterThan(groupsAt3);
+    // metasystem drawn, no units
+    expect(registry.shapes).toBeGreaterThan(10);
+    expect(registry.circles.some((c) => String(c.name ?? '').startsWith('s1-op'))).toBe(false);
   });
 });
 
@@ -552,7 +637,7 @@ describe('renderUnitsLayer() with recursion', () => {
     expect(registry.groups.length).toBe(without.groups);
   });
 
-  it('holon without recursion gets the [+] marker and label; with recursion it gets a mini diagram instead', () => {
+  it('holon without recursion gets the [+] marker and label; with recursion it gets the child system instead', () => {
     renderUnitsLayer(mockLayer(), makeChain(2), vi.fn());
     const without = { shapes: registry.shapes, groups: registry.groups.length };
     registry.shapes = 0;
@@ -578,27 +663,127 @@ describe('renderUnitsLayer() with recursion', () => {
     expect(registry.groups.length).toBe(without.groups);
   });
 
-  it('enlarges the op circle of filled holons but keeps the one-level position', () => {
-    const system = makeChain(2);
-    renderUnitsLayer(mockLayer(), system, vi.fn(), COLORS, {
-      depth: 5,
+  it('deeper depth renders more recursion levels (depth 10 on a 12-chain > depth 3)', () => {
+    renderUnitsLayer(mockLayer(), makeChain(12), vi.fn(), COLORS, {
+      depth: 3,
       channels: ALL_CHANNELS,
     });
-    const op = registry.circles.find((c) => c.name === 's1-op-0');
-    const expected = holonMiniGeometry(system.s1[0].children!).opsR;
-    expect(expected).toBeGreaterThan(CIRCLE_R);
-    expect(op!.radius as number).toBeCloseTo(expected, 9);
-    // same position as a one-level rendering: (CIRCLE_X, rowY)
-    expect(op!.x as number).toBe(CIRCLE_X);
-    expect(op!.y as number).toBe(ROW_0);
+    const at3 = { shapes: registry.shapes, groups: registry.groups.length };
+    registry.shapes = 0;
+    registry.groups.length = 0;
+    renderUnitsLayer(mockLayer(), makeChain(12), vi.fn(), COLORS, {
+      depth: 10,
+      channels: ALL_CHANNELS,
+    });
+    expect(registry.shapes).toBeGreaterThan(at3.shapes);
+    expect(registry.groups.length).toBeGreaterThan(at3.groups);
+  });
 
-    // without recursion the standard radius is kept too
+  it('draws a filled holon from its glyph: enlarged circle, rotated frame on the axis', () => {
+    const system = makeChain(2);
+    renderUnitsLayer(mockLayer(), system, vi.fn(), COLORS, { depth: 5, channels: ALL_CHANNELS });
+    const [g] = layoutUnits(system, 5);
+    const op = registry.circles.find((c) => c.name === 's1-op-0');
+    expect(op).toMatchObject({ x: CIRCLE_X, y: ROW_0, radius: HOLON_OPS_R });
+    // the op window (child units, drawn first) also has an s1-mgmt-0 — the
+    // holon's own frame is drawn after it
+    const frame = registry.rects.filter((r) => r.name === 's1-mgmt-0').at(-1);
+    expect(frame).toMatchObject({
+      x: g.mgmt.x,
+      y: g.mgmt.y,
+      width: HOLON_FRAME_W,
+      height: HOLON_FRAME_H,
+      offsetX: HOLON_FRAME_W / 2,
+      offsetY: HOLON_FRAME_H / 2,
+      rotation: HOLON_ROTATION,
+      fill: COLORS.white,
+    });
+    expect(frame!.listening).not.toBe(false); // the frame is clickable like the mgmt square
+
+    // without recursion: the standard one-level circle and upright square
     registry.circles.length = 0;
+    registry.rects.length = 0;
     renderUnitsLayer(mockLayer(), system, vi.fn(), COLORS);
-    const plain = registry.circles.find((c) => c.name === 's1-op-0');
-    expect(plain!.radius as number).toBe(CIRCLE_R);
-    expect(plain!.x as number).toBe(CIRCLE_X);
-    expect(plain!.y as number).toBe(ROW_0);
+    expect(registry.circles.find((c) => c.name === 's1-op-0')).toMatchObject({
+      x: CIRCLE_X,
+      y: ROW_0,
+      radius: CIRCLE_R,
+    });
+    expect(registry.rects.find((r) => r.name === 's1-mgmt-0')).toMatchObject({
+      x: SQ_CX,
+      y: ROW_0 - S1_MGMT_DY,
+      rotation: 0,
+    });
+  });
+});
+
+// ============================================================================
+// Channels, eye-loops and selection follow the glyph geometry
+// ============================================================================
+
+describe('glyph-driven attachment points', () => {
+  it('audit rung, coordination rung and eye-loops meet the holon outlines', () => {
+    const system = makeChain(2);
+    const glyphs = layoutUnits(system, 3);
+    const g = glyphs[0];
+    renderChannelLayer(mockLayer(), system, ALL_CHANNELS, COLORS, glyphs);
+    // b: audit rung ends just outside the enlarged op circle
+    expect(
+      registry.lines.some(
+        (l) => l[0] === S3STAR.cx && l[1] === ROW_0 && l[2] === CIRCLE_X - HOLON_OPS_R - 2
+      )
+    ).toBe(true);
+    // f: coordination rung at the frame centre height, from the frame outline
+    const fRung = registry.lines.find((l) => l[1] === g.mgmt.y && l[2] === S2.cx);
+    expect(fRung).toBeDefined();
+    expect(fRung![0]).toBeCloseTo(g.mgmt.x + boxHalfWidthAtCentre(g.mgmt) + 2, 9);
+
+    // eye-loops start at the enlarged circle's outline (upper arc: `M x y-11 …`)
+    renderEnvironmentLayer(mockLayer(), system, vi.fn(), COLORS, glyphs);
+    const eyeStart = registry.paths
+      .map((data) => data.trim().split(/\s+/))
+      .find((t) => t[0] === 'M' && Number(t[2]) === ROW_0 - 11 && Number(t[1]) > 400);
+    expect(eyeStart).toBeDefined();
+    const eyeX = Number(eyeStart![1]);
+    expect(eyeX).toBeLessThan(CIRCLE_X - Math.sqrt(HOLON_OPS_R ** 2 - 11 ** 2));
+    expect(eyeX).toBeGreaterThan(CIRCLE_X - HOLON_OPS_R - 8);
+  });
+
+  it('plain units keep the one-level attachment points', () => {
+    const system = makeSystem('p', [makeUnit('a')]);
+    renderChannelLayer(mockLayer(), system, ALL_CHANNELS, COLORS);
+    expect(registry.lines.some((l) => l[2] === 463 && l[1] === ROW_0)).toBe(true);
+    expect(registry.lines.some((l) => l[0] === 621 && l[2] === S2.cx)).toBe(true);
+  });
+
+  it('clicking a filled holon highlights the drawn glyph (enlarged circle + rotated frame)', () => {
+    makeRenderer({ system: makeChain(2), recursive: true });
+    registry.circles.length = 0;
+    registry.rects.length = 0;
+    const unitGroup = registry.groups.find((gr) => gr.opts?.name === 'unit-0');
+    unitGroup!.fire('click');
+    const selCircle = registry.circles.find((c) => Array.isArray(c.dash));
+    const selRect = registry.rects.find((r) => Array.isArray(r.dash));
+    expect(selCircle).toMatchObject({ x: CIRCLE_X, y: ROW_0, radius: HOLON_OPS_R + 3 });
+    const [g] = layoutUnits(makeChain(2), DEFAULT_RECURSION_DEPTH);
+    expect(selRect).toMatchObject({ x: g.mgmt.x, y: g.mgmt.y, rotation: HOLON_ROTATION });
+    expect(selRect!.width as number).toBeCloseTo(HOLON_FRAME_W + 6, 9);
+  });
+
+  it('without recursion the highlight keeps the one-level circle and square', () => {
+    makeRenderer({ system: makeChain(2) });
+    registry.circles.length = 0;
+    registry.rects.length = 0;
+    registry.groups.find((gr) => gr.opts?.name === 'unit-0')!.fire('click');
+    expect(registry.circles.find((c) => Array.isArray(c.dash))).toMatchObject({
+      radius: CIRCLE_R + 3,
+    });
+    expect(registry.rects.find((r) => Array.isArray(r.dash))).toMatchObject({
+      x: SQ_CX,
+      y: ROW_0 - S1_MGMT_DY,
+      width: SQ_W + 6,
+      rotation: 0,
+    });
   });
 });
 

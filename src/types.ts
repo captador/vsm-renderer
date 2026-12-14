@@ -268,12 +268,11 @@ export interface VsmRendererOptions {
   autoResize?: boolean;
   /**
    * When `true`, every holon (an S1 unit with `children`) is rendered filled
-   * with its nested VSM at once, instead of only via drill-down:
-   * the round S1 operation box is filled with the child system's S1 units
-   * (recursively, so all recursion levels are visible simultaneously), the
-   * rectangular management box is filled with the child metasystem shapes
-   * (S5/S4/S3 bars), and the S2 / S3\* triangles are drawn between the two
-   * boxes. Default `false`. Change at runtime with
+   * with its nested VSM at once, instead of only via drill-down: its op
+   * circle holds the child system's S1 units (recursively, so all recursion
+   * levels are visible simultaneously) and its management box — rotated 45°
+   * on the circle's axis — holds the child metasystem (S5/S4/S3 bars). Every
+   * level is drawn with the same holon shape. Default `false`. Change at runtime with
    * {@link VsmRenderer.setRecursive}. Enabling recursive mode also enables
    * infinite zoom (unless `infiniteZoom` was set explicitly), because deep
    * nesting levels are sub-pixel at the default `MAX_ZOOM` clamp.
