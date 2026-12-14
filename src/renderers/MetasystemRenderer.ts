@@ -12,6 +12,16 @@ import { S5, S4, S3, S3STAR, S2, CMD_L, CMD_R, ENV_X } from '../layout';
 
 type MetaKey = 's2' | 's3' | 's3star' | 's4' | 's5';
 
+type KonvaEvt = { cancelBubble?: boolean } | undefined;
+
+/**
+ * Handle the event here only: inside a filled holon's frame window the bars
+ * sit in the holon unit's group, whose own click must not fire as well.
+ */
+function stopBubble(e: KonvaEvt): void {
+  if (e) e.cancelBubble = true;
+}
+
 function bar(
   label: string,
   color: string,
@@ -21,7 +31,7 @@ function bar(
   id: string,
   layer: Konva.Layer
 ): Konva.Group {
-  const g = new Konva.Group();
+  const g = new Konva.Group({ name: `meta-${key}` });
   const hoverFill = lightenHex(color, 40);
 
   const rectShape = new Konva.Rect({
@@ -64,9 +74,12 @@ function bar(
     if (stage?.container()?.style) stage.container()!.style.cursor = 'grab';
   });
 
-  g.on('click tap', () => emit({ type: `click:${key}`, id } as VsmEvent));
-  g.on('dblclick dbltap', (e) => {
-    e.cancelBubble = true;
+  g.on('click tap', (e: KonvaEvt) => {
+    stopBubble(e);
+    emit({ type: `click:${key}`, id } as VsmEvent);
+  });
+  g.on('dblclick dbltap', (e: KonvaEvt) => {
+    stopBubble(e);
     emit({ type: `dblclick:${key}`, id } as VsmEvent);
   });
 
@@ -145,7 +158,7 @@ export function renderMetasystemLayer(
 
   // ── S3* inverted triangle ▽ (LEFT) ──────────────────────────────────────
 
-  const s3starG = new Konva.Group();
+  const s3starG = new Konva.Group({ name: 'meta-s3star' });
   const s3starPoly = new Konva.Line({
     points: [S3STAR.cx - 30, S3STAR.topY, S3STAR.cx + 30, S3STAR.topY, S3STAR.cx, S3STAR.botY],
     closed: true,
@@ -183,16 +196,19 @@ export function renderMetasystemLayer(
     const stage = layer.getStage();
     if (stage?.container()?.style) stage.container()!.style.cursor = 'grab';
   });
-  s3starG.on('click tap', () => emit({ type: 'click:s3star', id: system.metasystem.s3star.id }));
-  s3starG.on('dblclick dbltap', (e) => {
-    e.cancelBubble = true;
+  s3starG.on('click tap', (e: KonvaEvt) => {
+    stopBubble(e);
+    emit({ type: 'click:s3star', id: system.metasystem.s3star.id });
+  });
+  s3starG.on('dblclick dbltap', (e: KonvaEvt) => {
+    stopBubble(e);
     emit({ type: 'dblclick:s3star', id: system.metasystem.s3star.id });
   });
   layer.add(s3starG);
 
   // ── S2 upward triangle △ (RIGHT) ─────────────────────────────────────────
 
-  const s2G = new Konva.Group();
+  const s2G = new Konva.Group({ name: 'meta-s2' });
   const s2Poly = new Konva.Line({
     points: [S2.cx - 30, S2.botY, S2.cx + 30, S2.botY, S2.cx, S2.topY],
     closed: true,
@@ -230,9 +246,12 @@ export function renderMetasystemLayer(
     const stage = layer.getStage();
     if (stage?.container()?.style) stage.container()!.style.cursor = 'grab';
   });
-  s2G.on('click tap', () => emit({ type: 'click:s2', id: system.metasystem.s2.id }));
-  s2G.on('dblclick dbltap', (e) => {
-    e.cancelBubble = true;
+  s2G.on('click tap', (e: KonvaEvt) => {
+    stopBubble(e);
+    emit({ type: 'click:s2', id: system.metasystem.s2.id });
+  });
+  s2G.on('dblclick dbltap', (e: KonvaEvt) => {
+    stopBubble(e);
     emit({ type: 'dblclick:s2', id: system.metasystem.s2.id });
   });
   layer.add(s2G);

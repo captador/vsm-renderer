@@ -143,6 +143,26 @@ export type ChannelVisibility = Record<ChannelId, boolean>;
 // ============================================================================
 
 /**
+ * One step down the holon hierarchy: the S1 unit at `index` of its system's
+ * `s1` array. The unit is a holon — its `children` system is the next level.
+ */
+export interface HolonPathStep {
+  index: number;
+  unit: S1Unit;
+}
+
+/**
+ * Where an element clicked inside a filled holon (recursive mode) lives: the
+ * chain of holons from the rendered system down to the system the element
+ * belongs to, outermost first. The element's system is
+ * `holonPath[holonPath.length - 1].unit.children`.
+ *
+ * Absent on events of top-level elements, so hosts that never enable
+ * recursive mode see no change.
+ */
+export type HolonPath = HolonPathStep[];
+
+/**
  * Discriminated union of all events emitted by the renderer via `onEvent`.
  *
  * Switch on `event.type` to handle each case:
@@ -161,27 +181,33 @@ export type ChannelVisibility = Record<ChannelId, boolean>;
  *   }
  * }}
  * ```
+ *
+ * In recursive mode the S1 units, the S5/S4/S3 bars and the S3* / S2 markers
+ * inside filled holons are clickable too: their events have the same types
+ * and additionally carry {@link HolonPath | `holonPath`}, which tells which
+ * holon (at any depth) the element belongs to. `index` and `id` are then
+ * relative to that holon's system.
  */
 export type VsmEvent =
   // Metasystem single clicks — carry the node id for direct lookup
-  | { type: 'click:s5'; id: string }
-  | { type: 'click:s4'; id: string }
-  | { type: 'click:s3'; id: string }
-  | { type: 'click:s3star'; id: string }
-  | { type: 'click:s2'; id: string }
+  | { type: 'click:s5'; id: string; holonPath?: HolonPath }
+  | { type: 'click:s4'; id: string; holonPath?: HolonPath }
+  | { type: 'click:s3'; id: string; holonPath?: HolonPath }
+  | { type: 'click:s3star'; id: string; holonPath?: HolonPath }
+  | { type: 'click:s2'; id: string; holonPath?: HolonPath }
   // Metasystem double clicks
-  | { type: 'dblclick:s5'; id: string }
-  | { type: 'dblclick:s4'; id: string }
-  | { type: 'dblclick:s3'; id: string }
-  | { type: 'dblclick:s3star'; id: string }
-  | { type: 'dblclick:s2'; id: string }
+  | { type: 'dblclick:s5'; id: string; holonPath?: HolonPath }
+  | { type: 'dblclick:s4'; id: string; holonPath?: HolonPath }
+  | { type: 'dblclick:s3'; id: string; holonPath?: HolonPath }
+  | { type: 'dblclick:s3star'; id: string; holonPath?: HolonPath }
+  | { type: 'dblclick:s2'; id: string; holonPath?: HolonPath }
   // Environment clicks
   | { type: 'click:futureEnv'; id: string }
   | { type: 'dblclick:futureEnv'; id: string }
   /** Fired when an S1 unit (op circle or mgmt square) is clicked. */
-  | { type: 'click:s1'; index: number; unit: S1Unit }
+  | { type: 'click:s1'; index: number; unit: S1Unit; holonPath?: HolonPath }
   /** Fired when an S1 unit is double-clicked. */
-  | { type: 'dblclick:s1'; index: number; unit: S1Unit }
+  | { type: 'dblclick:s1'; index: number; unit: S1Unit; holonPath?: HolonPath }
   /** Fired when a sub-environment blob is clicked. */
   | { type: 'click:env'; index: number; env: EnvBlob }
   /** Fired when a sub-environment blob is double-clicked. */
@@ -193,7 +219,19 @@ export type VsmEvent =
   /** Fired when the user double-clicks empty canvas space. */
   | { type: 'dblclick:background' }
   // Navigation (managed by host; renderer responds to setSystem calls)
-  | { type: 'drillDown'; index: number; unit: S1Unit; path: VsmSystem[] }
+  /**
+   * A holon was double-clicked and the renderer drilled into it (unless
+   * `drillOnDoubleClick` is off). `path` is the breadcrumb stack after the
+   * transition; `holonPath` is set when the holon was nested inside another
+   * one (recursive mode).
+   */
+  | {
+      type: 'drillDown';
+      index: number;
+      unit: S1Unit;
+      path: VsmSystem[];
+      holonPath?: HolonPath;
+    }
   | { type: 'drillUp'; path: VsmSystem[] }
   // Lifecycle
   /** Fired once after the renderer is fully initialised. */
@@ -298,4 +336,13 @@ export interface VsmRendererOptions {
    * {@link VsmRenderer.setInfiniteZoom}.
    */
   infiniteZoom?: boolean;
+  /**
+   * When `true` (default), double-clicking a holon drills into it: the
+   * renderer switches to `unit.children` and emits `drillDown`. Set `false`
+   * to keep the rendered system in place — e.g. a host that shows the whole
+   * hierarchy in recursive mode and uses double-click for its own purposes;
+   * `dblclick:s1` is still emitted. Change at runtime with
+   * {@link VsmRenderer.setDrillOnDoubleClick}.
+   */
+  drillOnDoubleClick?: boolean;
 }

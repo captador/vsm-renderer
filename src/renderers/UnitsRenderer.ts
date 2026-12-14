@@ -5,7 +5,7 @@
 
 import Konva from 'konva';
 import { VsmSystem, VsmEvent, S1Unit, ChannelVisibility } from '../types';
-import { COLORS, type Palette } from '../utils/palette';
+import { COLORS, lightenHex, type Palette } from '../utils/palette';
 import {
   SQ_CX,
   SQ_W,
@@ -34,12 +34,23 @@ const ALL_CHANNELS: ChannelVisibility = {
   g: false,
 };
 
+type KonvaEvt = { cancelBubble?: boolean } | undefined;
+
+/**
+ * Stop the event at the element that handles it: a unit inside a filled
+ * holon's window must not also fire the click of the holon unit around it.
+ */
+function stopBubble(e: KonvaEvt): void {
+  if (e) e.cancelBubble = true;
+}
+
 function createUnitClickHandler(
   emit: (e: VsmEvent) => void,
   index: number,
   unit: S1Unit
-): () => void {
-  return () => {
+): (e?: KonvaEvt) => void {
+  return (e) => {
+    stopBubble(e);
     emit({ type: 'click:s1', index, unit });
   };
 }
@@ -57,6 +68,11 @@ function createUnitClickHandler(
  * With a `holons` collector the interiors are left empty and every filled
  * holon is registered there for viewport-driven building (level of detail,
  * see `updateHolonDetail`); without one they are built right away.
+ *
+ * The S3* ▽ / S2 △ markers of a filled holon stand for the child system's
+ * S3* and S2 (its own triangles are clipped out of the frame window), so
+ * they emit `click:s3star` / `click:s2` with the child's ids and a
+ * `holonPath` that ends at the holon.
  */
 export function renderUnitsLayer(
   layer: Konva.Layer,
@@ -153,22 +169,46 @@ export function renderUnitsLayer(
     unitGroup.add(mgmtBox);
 
     if (fill) {
-      // S3* ▽ and S2 △ markers in the gap between circle and frame
-      const marker = (pts: Pt[], color: string, stroke: string) =>
-        new Konva.Line({
+      // S3* ▽ and S2 △ markers in the gap between circle and frame — they
+      // are the child system's S3* and S2, so clicks address those
+      const step = { index: i, unit };
+      const marker = (pts: Pt[], color: string, stroke: string, key: 's3star' | 's2') => {
+        const shape = new Konva.Line({
           points: pts.flatMap((p) => [p.x, p.y]),
           closed: true,
           fill: color,
           stroke,
           strokeWidth: 1,
+          name: `holon-${key}-${i}`,
           ...crisp,
         });
-      if (g.s3star) unitGroup.add(marker(g.s3star, colors.s3, '#c23a22'));
-      if (g.s2) unitGroup.add(marker(g.s2, colors.s2, '#d9a52f'));
+        const id = fill.child.metasystem[key].id;
+        shape.on('click tap', (e: KonvaEvt) => {
+          stopBubble(e);
+          emit({ type: `click:${key}`, id, holonPath: [step] } as VsmEvent);
+        });
+        shape.on('dblclick dbltap', (e: KonvaEvt) => {
+          stopBubble(e);
+          emit({ type: `dblclick:${key}`, id, holonPath: [step] } as VsmEvent);
+        });
+        shape.on('mouseenter', () => {
+          shape.fill(lightenHex(color, 40));
+          layer.batchDraw();
+        });
+        shape.on('mouseleave', () => {
+          shape.fill(color);
+          layer.batchDraw();
+        });
+        return shape;
+      };
+      if (g.s3star) unitGroup.add(marker(g.s3star, colors.s3, '#c23a22', 's3star'));
+      if (g.s2) unitGroup.add(marker(g.s2, colors.s2, '#d9a52f', 's2'));
 
       const view: HolonView = {
         glyph: g,
         world: holons?.world ?? IDENTITY,
+        step,
+        emit,
         ops: opsWindow!,
         meta: createMetaWindow(unitGroup, fill),
         built: false,
@@ -245,8 +285,8 @@ export function renderUnitsLayer(
 
     unitGroup.on('click tap', createUnitClickHandler(emit, i, unit));
 
-    unitGroup.on('dblclick dbltap', (e) => {
-      e.cancelBubble = true;
+    unitGroup.on('dblclick dbltap', (e: KonvaEvt) => {
+      stopBubble(e);
       emit({ type: 'dblclick:s1', index: i, unit });
       if (unit.children) {
         emit({ type: 'drillDown', index: i, unit, path: [] });
