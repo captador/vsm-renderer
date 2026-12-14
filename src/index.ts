@@ -52,6 +52,7 @@ export {
   DEFAULT_RECURSION_DEPTH,
   ENV_LAYER_MIN_DEPTH,
   MINI_FRAME_PAD,
+  MINI_FRAME_PAD_X,
   rowY,
   canvasHeight,
 } from './layout';

@@ -116,7 +116,7 @@ Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`, 
 
 ### `setRecursive(recursive: boolean): void`
 
-Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is filled with a miniature of its child VSM — the child diagram (S5/S4/S3 bars, S2/S3\* triangles, channels, S1 rows, and env blobs at the upper levels) rendered by the same layer renderers as the top level, with the circle and metasystem box positioned exactly as in a one-level rendering: op circle at `(CIRCLE_X, rowY)`, frame at the mgmt square `(SQ_CX, rowY − S1_MGMT_DY)`. The mini is rotated so its S3→ops axis lies exactly on that circle→square diagonal (rotation + fit computed per child from the S1-row anchor and the S3 bar centre — unmapped env slices don't shift it) and anchored so the child's S1 ops column lands inside the parent op circle while the child's S5/S4/S3 bars sit in a rotated solid-white frame at the parent's management square. The frame group sits at the mapped S3 centre, i.e. exactly at op centre + (SQ_CX − CIRCLE_X, −S1_MGMT_DY). The parent op circle (filled holons only) keeps its one-level position and is enlarged to match the frame box width. The frame wraps only the metasystem bars (`MINI_FRAME_PAD` padding) — the S2/S3 triangles deliberately stay outside it so the box stays small — and the miniature is clipped to the union of the circle and the frame, so it never overlaps neighbouring S1 rows. Inside miniatures, env-bound channels (eye-loops, channel a overlaps, channel g algedonic) are skipped, and the environment layer is skipped below `ENV_LAYER_MIN_DEPTH` remaining recursion levels (sub-pixel noise down there). Recursion continues up to `recursionDepth` levels. Each S1 box is thus a window into its child system; zooming magnifies the miniature (vector-crisp) until it looks identical to the first level. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
+Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is filled with a miniature of its child VSM — the child diagram (S5/S4/S3 bars, S2/S3\* triangles, channels, S1 rows, and env blobs at the upper levels) rendered by the same layer renderers as the top level, with the circle and metasystem box positioned exactly as in a one-level rendering: op circle at `(CIRCLE_X, rowY)`, frame at the mgmt square `(SQ_CX, rowY − S1_MGMT_DY)`. The mini is rotated so its ops→metasystem axis lies exactly on that circle→square diagonal (rotation + fit computed per child from the S1-row anchor and the metasystem bbox centre — unmapped env slices don't shift it) and anchored so the child's S1 ops column lands inside the parent op circle while the child's S5/S4/S3 bars sit in a rotated solid-white frame at the parent's management square. The frame group sits at the mapped metasystem bbox centre, i.e. exactly at op centre + (SQ_CX − CIRCLE_X, −S1_MGMT_DY), and the frame rect is centred in the group — so the box centre is exactly on the diagonal, aligned with the ops circle, just like the one-level mgmt square. The parent op circle (filled holons only) keeps its one-level position and is enlarged to match the frame box width. The frame wraps only the metasystem bars plus padding — wide in x (`MINI_FRAME_PAD_X`) so the S3–S4–S5 spine channels and elbow stubs fit inside, short in y (`MINI_FRAME_PAD`) so it doesn't reach the parent S3 bar; the S2/S3 triangles deliberately stay outside — and the miniature is clipped to the union of the circle and the frame, so it never overlaps neighbouring S1 rows. Inside miniatures, env-bound channels (eye-loops, channel a overlaps, channel g algedonic) are skipped, and the environment layer is skipped below `ENV_LAYER_MIN_DEPTH` remaining recursion levels (sub-pixel noise down there). Recursion continues up to `recursionDepth` levels. Each S1 box is thus a window into its child system; zooming magnifies the miniature (vector-crisp) until it looks identical to the first level. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
 
 Enabling recursive mode also enables infinite zoom (deep nesting levels are sub-pixel at the default `MAX_ZOOM` clamp); disabling it restores the clamp unless `infiniteZoom` was set explicitly. Unit outlines use constant-width strokes under zoom, so nested levels stay crisp when zoomed in far.
 
@@ -360,37 +360,38 @@ All six layers are added to a single `Konva.Stage`. The selection layer is the t
 
 Key values driving the coordinate system:
 
-| Constant                  | Value                                    | Description                                                |
-| ------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
-| `CANVAS_WIDTH`            | `900`                                    | Default stage width                                        |
-| `CANVAS_HEIGHT`           | `1100`                                   | Default stage height                                       |
-| `S5`                      | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)                      |
-| `S4`                      | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                                        |
-| `S3`                      | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                                        |
-| `S3STAR`                  | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                            |
-| `S2`                      | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                                |
-| `CIRCLE_X`                | `490`                                    | X centre of S1 operation circles                           |
-| `CIRCLE_R`                | `25`                                     | Radius of S1 operation circles                             |
-| `SQ_CX`                   | `568`                                    | X centre of S1 management squares                          |
-| `SQ_W`                    | `102`                                    | Width of S1 management squares                             |
-| `SQ_H`                    | `48`                                     | Height of S1 management squares                            |
-| `S1_MGMT_DY`              | `48`                                     | Vertical offset: mgmt square above op circle               |
-| `SPINE_X`                 | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)              |
-| `CMD_L`                   | `561`                                    | Left command line X (channel e spine)                      |
-| `CMD_R`                   | `575`                                    | Right resource line X (channel d spine)                    |
-| `AUDIT_X`                 | `458`                                    | S3\* audit drop line X (channel b)                         |
-| `LADDER_L`                | `680`                                    | Left edge of S2 coordination ladder (channel f)            |
-| `LADDER_R`                | `702`                                    | Right edge of S2 coordination ladder (channel f)           |
-| `ROW_0`                   | `380`                                    | Y of the first S1 row (index 0)                            |
-| `ROW_H`                   | `112`                                    | Vertical step between consecutive S1 rows                  |
-| `ENV_X`                   | `200`                                    | X centre of the environment column                         |
-| `MAX_ZOOM`                | `6`                                      | Maximum zoom factor                                        |
-| `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                        |
-| `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                 |
-| `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                 |
-| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode      |
-| `ENV_LAYER_MIN_DEPTH`     | `3`                                      | Miniatures below this remaining depth skip the env layer   |
-| `MINI_FRAME_PAD`          | `12`                                     | Padding around the S5/S4/S3 bars in the rotated mini frame |
+| Constant                  | Value                                    | Description                                                           |
+| ------------------------- | ---------------------------------------- | --------------------------------------------------------------------- |
+| `CANVAS_WIDTH`            | `900`                                    | Default stage width                                                   |
+| `CANVAS_HEIGHT`           | `1100`                                   | Default stage height                                                  |
+| `S5`                      | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)                                 |
+| `S4`                      | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                                                   |
+| `S3`                      | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                                                   |
+| `S3STAR`                  | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                                       |
+| `S2`                      | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                                           |
+| `CIRCLE_X`                | `490`                                    | X centre of S1 operation circles                                      |
+| `CIRCLE_R`                | `25`                                     | Radius of S1 operation circles                                        |
+| `SQ_CX`                   | `568`                                    | X centre of S1 management squares                                     |
+| `SQ_W`                    | `102`                                    | Width of S1 management squares                                        |
+| `SQ_H`                    | `48`                                     | Height of S1 management squares                                       |
+| `S1_MGMT_DY`              | `48`                                     | Vertical offset: mgmt square above op circle                          |
+| `SPINE_X`                 | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)                         |
+| `CMD_L`                   | `561`                                    | Left command line X (channel e spine)                                 |
+| `CMD_R`                   | `575`                                    | Right resource line X (channel d spine)                               |
+| `AUDIT_X`                 | `458`                                    | S3\* audit drop line X (channel b)                                    |
+| `LADDER_L`                | `680`                                    | Left edge of S2 coordination ladder (channel f)                       |
+| `LADDER_R`                | `702`                                    | Right edge of S2 coordination ladder (channel f)                      |
+| `ROW_0`                   | `380`                                    | Y of the first S1 row (index 0)                                       |
+| `ROW_H`                   | `112`                                    | Vertical step between consecutive S1 rows                             |
+| `ENV_X`                   | `200`                                    | X centre of the environment column                                    |
+| `MAX_ZOOM`                | `6`                                      | Maximum zoom factor                                                   |
+| `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                                   |
+| `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                            |
+| `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                            |
+| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode                 |
+| `ENV_LAYER_MIN_DEPTH`     | `3`                                      | Miniatures below this remaining depth skip the env layer              |
+| `MINI_FRAME_PAD`          | `12`                                     | Vertical padding around the S5/S4/S3 bars in the rotated mini frame   |
+| `MINI_FRAME_PAD_X`        | `60`                                     | Horizontal padding of the mini frame (room for the S3–S4–S5 channels) |
 
 Row Y coordinates are computed by `rowY(i) = ROW_0 + i * ROW_H`. Management square Y centre is `rowY(i) - S1_MGMT_DY`.
 

@@ -109,11 +109,19 @@ export const DEFAULT_RECURSION_DEPTH = 10;
 export const ENV_LAYER_MIN_DEPTH = 3;
 
 /**
- * Padding in canonical pixels around the metasystem bars (S5/S4/S3) used for
- * the rotated translucent frame drawn around a miniature's metasystem.
- * The frame intentionally excludes the S2/S3* triangles so it stays small.
+ * Vertical padding in canonical pixels around the metasystem bars (S5/S4/S3)
+ * for the rotated frame drawn around a miniature's metasystem. Kept small so
+ * the box doesn't reach up into the parent S3 bar.
  */
 export const MINI_FRAME_PAD = 12;
+
+/**
+ * Horizontal padding for the rotated mini frame — wider than
+ * `MINI_FRAME_PAD` so the box is wide enough to show the S3–S4–S5 spine
+ * channels and the S3→S2/S3* elbow stubs (the S2/S3* triangles themselves
+ * stay outside the frame).
+ */
+export const MINI_FRAME_PAD_X = 60;
 
 /**
  * Numerically safe bounds used instead of `MIN_ZOOM`/`MAX_ZOOM` when

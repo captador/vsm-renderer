@@ -10,7 +10,7 @@
  * The circle and the metasystem box of a filled holon are positioned exactly
  * as in a one-level rendering: op circle at (CIRCLE_X, rowY), frame at the
  * mgmt square (SQ_CX, rowY − S1_MGMT_DY). The miniature is rotated so its
- * S3 → ops axis lies exactly on that circle→square diagonal, and anchored so
+ * ops → metasystem axis lies exactly on that circle→square diagonal, and anchored so
  * that:
  * - the child's S1 ops column lands inside the parent's op circle
  *   ("S1 of R-1 fits into the circle of R0 ops"), and
@@ -43,6 +43,7 @@ import {
   S3,
   ENV_LAYER_MIN_DEPTH,
   MINI_FRAME_PAD,
+  MINI_FRAME_PAD_X,
   rowY,
 } from '../layout';
 import { renderEnvironmentLayer } from './EnvironmentRenderer';
@@ -71,17 +72,14 @@ const OPS_ANCHOR_X = CIRCLE_X; // 490
 /**
  * Canonical bounding box of the metasystem management bars (S5/S4/S3) plus
  * padding. The rotated frame wraps only this box — the S2/S3* triangles sit
- * outside it, keeping the frame (and the clip) small.
+ * outside it. Wider in x (MINI_FRAME_PAD_X) so the S3–S4–S5 spine channels
+ * and elbow stubs fit inside; short in y (MINI_FRAME_PAD) so the box doesn't
+ * reach up into the parent S3 bar.
  */
-const META_X0 = S5.x - MINI_FRAME_PAD;
-const META_X1 = S5.x + S5.width + MINI_FRAME_PAD;
+const META_X0 = S5.x - MINI_FRAME_PAD_X;
+const META_X1 = S5.x + S5.width + MINI_FRAME_PAD_X;
 const META_Y0 = S5.y - MINI_FRAME_PAD;
 const META_Y1 = S3.y + S3.height + MINI_FRAME_PAD;
-
-/** Centre of the S3 bar — the metasystem anchor: the S3→ops axis of the
- * miniature is aligned exactly on the 45° clockwise line through the frame. */
-const S3C_X = S3.x + S3.width / 2;
-const S3C_Y = S3.y + S3.height / 2;
 
 /** Geometry of a holon's miniature, derived from the child system. */
 export interface HolonMiniGeometry {
@@ -103,11 +101,12 @@ export interface HolonMiniGeometry {
 
 /**
  * Compute the miniature transform for a child system: the child's S1 ops
- * column midpoint maps to the parent op-circle centre, the child's S3 bar
- * centre maps to the frame centre (the parent's mgmt-square centre at
- * (cx + SQ_DX, cy + SQ_DY) — the same positions a one-level rendering uses),
- * and the rotation is chosen so the mini's S3→ops axis lies exactly on that
- * circle→square diagonal.
+ * column midpoint maps to the parent op-circle centre and the child's
+ * metasystem bbox centre maps to the frame centre (the parent's mgmt-square
+ * centre at (cx + SQ_DX, cy + SQ_DY) — exactly the positions a one-level
+ * rendering uses, so the box centre lies on the circle→square diagonal),
+ * and the rotation is chosen so the mini's ops→metasystem axis lies exactly
+ * on that diagonal.
  * The ops circle radius is enlarged to match the rotated frame box's width.
  */
 export function holonMiniGeometry(child: VsmSystem): HolonMiniGeometry {
@@ -120,10 +119,10 @@ export function holonMiniGeometry(child: VsmSystem): HolonMiniGeometry {
   const metaH = META_Y1 - META_Y0;
 
   const parentDiag = Math.hypot(SQ_DX, SQ_DY);
-  const canonDiag = Math.hypot(S3C_X - OPS_ANCHOR_X, S3C_Y - opsAnchorY);
+  const canonDiag = Math.hypot(metaCX - OPS_ANCHOR_X, metaCY - opsAnchorY);
   const fit = canonDiag > 0 ? parentDiag / canonDiag : 0.3;
   const rotationDeg =
-    ((Math.atan2(SQ_DY, SQ_DX) - Math.atan2(S3C_Y - opsAnchorY, S3C_X - OPS_ANCHOR_X)) * 180) /
+    ((Math.atan2(SQ_DY, SQ_DX) - Math.atan2(metaCY - opsAnchorY, metaCX - OPS_ANCHOR_X)) * 180) /
     Math.PI;
 
   // On-screen width of the rotated frame box; the ops circle matches it
@@ -153,7 +152,7 @@ export function renderHolonFill(
   if (!child || options.depth < 1) return false;
 
   const g = holonMiniGeometry(child);
-  const { fit, rotationDeg, opsR, opsAnchorY, metaW, metaH } = g;
+  const { fit, rotationDeg, opsR, opsAnchorY, metaCX, metaCY, metaW, metaH } = g;
 
   // Mapper: canonical diagram coords → parent coords through the mini
   // transform (translate to parent circle centre, rotate, scale by fit,
@@ -167,10 +166,10 @@ export function renderHolonFill(
   });
 
   // The rotated white frame around the child's metasystem. The group sits at
-  // the mapped S3 bar centre (= the parent's mgmt square, on the circle→square
-  // diagonal used by one-level rendering); the rect is offset within the
-  // group so it still hugs the mapped metasystem bbox.
-  const frameC = map(S3C_X, S3C_Y);
+  // the mapped metasystem bbox centre (= the parent's mgmt square, exactly on
+  // the circle→square diagonal used by one-level rendering) and the rect is
+  // centred in the group, so the box itself is aligned with the ops circle.
+  const frameC = map(metaCX, metaCY);
   const frame = new Konva.Group({
     x: frameC.x,
     y: frameC.y,
@@ -181,8 +180,8 @@ export function renderHolonFill(
   parent.add(frame);
   frame.add(
     new Konva.Rect({
-      x: (META_X0 - S3C_X) * fit,
-      y: (META_Y0 - S3C_Y) * fit,
+      x: (-metaW * fit) / 2,
+      y: (-metaH * fit) / 2,
       width: metaW * fit,
       height: metaH * fit,
       cornerRadius: 8,

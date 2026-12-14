@@ -28,6 +28,7 @@ import {
   MIN_INF_ZOOM,
   ENV_LAYER_MIN_DEPTH,
   MINI_FRAME_PAD,
+  MINI_FRAME_PAD_X,
   CIRCLE_X,
   CIRCLE_R,
   SQ_CX,
@@ -268,17 +269,17 @@ function mockLayer() {
 function expectedMiniGeom() {
   const sqDx = SQ_CX - CIRCLE_X;
   const sqDy = -S1_MGMT_DY;
-  const s3cX = S3.x + S3.width / 2;
-  const s3cY = S3.y + S3.height / 2;
-  const fit = Math.hypot(sqDx, sqDy) / Math.hypot(s3cX - CIRCLE_X, s3cY - ROW_0);
+  const metaCX = S5.x + S5.width / 2;
+  const metaCY = (S5.y + S3.y + S3.height) / 2;
+  const fit = Math.hypot(sqDx, sqDy) / Math.hypot(metaCX - CIRCLE_X, metaCY - ROW_0);
   const rotationDeg =
-    ((Math.atan2(sqDy, sqDx) - Math.atan2(s3cY - ROW_0, s3cX - CIRCLE_X)) * 180) / Math.PI;
-  const metaW = S5.width + 2 * MINI_FRAME_PAD;
+    ((Math.atan2(sqDy, sqDx) - Math.atan2(metaCY - ROW_0, metaCX - CIRCLE_X)) * 180) / Math.PI;
+  const metaW = S5.width + 2 * MINI_FRAME_PAD_X;
   const metaH = S3.y + S3.height - S5.y + 2 * MINI_FRAME_PAD;
   const rad = (rotationDeg * Math.PI) / 180;
   const frameW = (metaW * Math.abs(Math.cos(rad)) + metaH * Math.abs(Math.sin(rad))) * fit;
   const opsR = Math.max(CIRCLE_R, frameW / 2);
-  return { sqDx, sqDy, s3cX, s3cY, fit, rotationDeg, metaW, metaH, frameW, opsR };
+  return { sqDx, sqDy, metaCX, metaCY, fit, rotationDeg, metaW, metaH, frameW, opsR };
 }
 
 function lastScaleX(): number {
@@ -356,7 +357,7 @@ describe('renderHolonFill()', () => {
     expect(registry.groups.length).toBeGreaterThan(10);
   });
 
-  it('positions circle and box like a one-level rendering, with the S3→ops axis exactly on that diagonal', () => {
+  it('positions circle and box like a one-level rendering, box centre exactly on the circle→square diagonal', () => {
     const parent = { add: vi.fn() };
     renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(3)), 490, 380, {
       depth: ENV_LAYER_MIN_DEPTH,
@@ -372,24 +373,25 @@ describe('renderHolonFill()', () => {
     expect(inner!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
     expect(inner!.opts?.scaleX as number).toBeCloseTo(g.fit, 9);
     expect(inner!.opts?.scaleX as number).toBeLessThan(1); // fitted so the holon fits the boxes
-    expect(g.rotationDeg).toBeGreaterThan(0); // clockwise, acute (≈33–45° depending on row count)
+    expect(g.rotationDeg).toBeGreaterThan(0); // clockwise, acute (≈40–45° depending on row count)
     expect(g.rotationDeg).toBeLessThan(90);
-    // the frame (metasystem box) group sits at the mapped S3 centre, exactly at
-    // circle centre + (SQ_DX, SQ_DY) — the one-level circle→square diagonal
+    // the frame (metasystem box) group sits at the mapped metasystem bbox
+    // centre, exactly at circle centre + (SQ_DX, SQ_DY) — the one-level
+    // circle→square diagonal, i.e. the box centre is aligned with the ops circle
     const frame = registry.groups.find((gr) => gr.opts?.name === 'holon-frame');
     expect(frame).toBeDefined();
     expect(frame!.opts?.x as number).toBeCloseTo(490 + g.sqDx, 9);
     expect(frame!.opts?.y as number).toBeCloseTo(380 + g.sqDy, 9);
     expect(frame!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
-    // mapping the canonical S3 bar centre through the mini transform lands
-    // exactly on that same diagonal point (the frame group origin)
+    // mapping the canonical metasystem bbox centre through the mini transform
+    // lands exactly on that same diagonal point (the frame group origin)
     const rad = (g.rotationDeg * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const s3x = 490 + g.fit * ((g.s3cX - CIRCLE_X) * cos - (g.s3cY - ROW_0) * sin);
-    const s3y = 380 + g.fit * ((g.s3cX - CIRCLE_X) * sin + (g.s3cY - ROW_0) * cos);
-    expect(s3x).toBeCloseTo(490 + g.sqDx, 9);
-    expect(s3y).toBeCloseTo(380 + g.sqDy, 9);
+    const mx = 490 + g.fit * ((g.metaCX - CIRCLE_X) * cos - (g.metaCY - ROW_0) * sin);
+    const my = 380 + g.fit * ((g.metaCX - CIRCLE_X) * sin + (g.metaCY - ROW_0) * cos);
+    expect(mx).toBeCloseTo(490 + g.sqDx, 9);
+    expect(my).toBeCloseTo(380 + g.sqDy, 9);
     expect(registry.shapes).toBeGreaterThan(50);
   });
 
@@ -419,12 +421,16 @@ describe('renderHolonFill()', () => {
     const box = registry.rects.find((r) => r.name === 'holon-box');
     expect(box).toBeDefined();
 
-    // The frame hugs the mapped metasystem bbox (bars + MINI_FRAME_PAD),
+    // The frame hugs the mapped metasystem bbox (bars + frame padding),
     // fitted by the mini scale — derived here from the public constants.
     const g = expectedMiniGeom();
     expect(box!.width as number).toBeCloseTo(g.metaW * g.fit, 9);
     expect(box!.height as number).toBeCloseTo(g.metaH * g.fit, 9);
-
+    // centred in the frame group (aligned with the ops circle on the diagonal)
+    expect(box!.x as number).toBeCloseTo((-g.metaW * g.fit) / 2, 9);
+    expect(box!.y as number).toBeCloseTo((-g.metaH * g.fit) / 2, 9);
+    // wide enough to show the S3–S4–S5 spine channels: wider than the bars alone
+    expect(box!.width as number).toBeGreaterThan(S5.width * g.fit);
     // ...and it is clearly smaller than a frame that would also wrap S2/S3*
     const oldMetaW = S2.cx + 30 - (S3STAR.cx - 30);
     const oldMetaH = S2.botY - S5.y;
