@@ -15,6 +15,9 @@ import {
   CANVAS_HEIGHT,
   MAX_ZOOM,
   MIN_ZOOM,
+  MAX_INF_ZOOM,
+  MIN_INF_ZOOM,
+  DEFAULT_RECURSION_DEPTH,
   rowY,
   S5,
   S4,
@@ -90,6 +93,13 @@ export class VsmRenderer {
   private colors: Palette = COLORS;
   private controlButtons: HTMLButtonElement[] = [];
 
+  // Recursion rendering + infinite zoom state
+  private recursive: boolean;
+  private recursionDepth: number;
+  private infiniteZoom: boolean;
+  /** True when infiniteZoom was switched on automatically by recursive mode. */
+  private infiniteZoomAuto: boolean;
+
   // Drill-down breadcrumb stack (ancestor systems, outermost first)
   private _path: VsmSystem[] = [];
 
@@ -145,6 +155,12 @@ export class VsmRenderer {
     this.onEvent = options.onEvent;
     this.theme = options.theme ?? 'light';
     this.colors = getColors(this.theme);
+    this.recursive = options.recursive ?? false;
+    this.recursionDepth = options.recursionDepth ?? DEFAULT_RECURSION_DEPTH;
+    // Recursive mode needs unbounded zoom to reach deep nesting levels, so
+    // it enables infiniteZoom unless the option was given explicitly.
+    this.infiniteZoom = options.infiniteZoom ?? this.recursive;
+    this.infiniteZoomAuto = options.infiniteZoom === undefined && this.recursive;
 
     // Create stage
     this.createStage(options.container);
@@ -324,6 +340,76 @@ export class VsmRenderer {
   }
 
   /**
+   * Toggle recursive rendering: show all recursion levels at once inside
+   * every holon, instead of only via drill-down. When on, each holon's
+   * round S1 box is filled with its child S1 units (recursively, up to
+   * {@link setRecursionDepth}), its rectangular management box is filled
+   * with the child metasystem shapes, and S2/S3\* are drawn between the two
+   * boxes. Re-renders the diagram. Drill-down/up navigation keeps working
+   * in this mode. Default `false`.
+   *
+   * Enabling recursive mode also switches on infinite zoom (see
+   * {@link setInfiniteZoom}) — deep nesting levels are sub-pixel at the
+   * default `MAX_ZOOM` clamp and unreachable otherwise. Disabling recursive
+   * mode restores the clamp, unless infinite zoom was enabled explicitly.
+   *
+   * @param recursive - `true` to show all recursion levels at once.
+   *
+   * @example
+   * ```typescript
+   * renderer.setRecursive(true);  // fractal view of the whole hierarchy
+   * renderer.setRecursive(false); // back to drill-down-only
+   * ```
+   */
+  setRecursive(recursive: boolean): void {
+    const wasRecursive = this.recursive;
+    this.recursive = recursive;
+    // Enabling recursive mode turns on infinite zoom (deep nesting levels
+    // are sub-pixel otherwise); disabling it restores the default clamp
+    // unless infiniteZoom was set explicitly via setInfiniteZoom/options.
+    if (recursive && !wasRecursive && !this.infiniteZoom) {
+      this.infiniteZoom = true;
+      this.infiniteZoomAuto = true;
+    } else if (!recursive && wasRecursive && this.infiniteZoomAuto) {
+      this.infiniteZoom = false;
+      this.infiniteZoomAuto = false;
+      this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom));
+    }
+    this.render();
+  }
+
+  /**
+   * Set how many recursion levels are rendered inside each holon when
+   * recursive mode is on. Default `10`; pass `Infinity` to render the whole
+   * tree however deep it goes. Re-renders the diagram (only has a visible
+   * effect while recursive mode is on).
+   *
+   * @param depth - Number of nested levels to render (>= 1), or `Infinity`.
+   */
+  setRecursionDepth(depth: number): void {
+    this.recursionDepth = depth;
+    this.render();
+  }
+
+  /**
+   * Toggle infinite zoom. When on, {@link zoomIn} / {@link zoomOut} and the
+   * mouse wheel are no longer clamped to `MIN_ZOOM`/`MAX_ZOOM` — zoom is
+   * effectively unbounded (kept only within a numerically safe range), so
+   * deeply nested recursion levels can be reached by zooming in. When
+   * turned off, the current zoom is clamped back into the default range.
+   *
+   * @param infinite - `true` for unbounded zoom.
+   */
+  setInfiniteZoom(infinite: boolean): void {
+    this.infiniteZoom = infinite;
+    this.infiniteZoomAuto = false; // an explicit call always wins over the recursive-mode default
+    if (!infinite) {
+      this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom));
+    }
+    this.updateTransform();
+  }
+
+  /**
    * Reset zoom to 1× and pan to origin (top-left of the canvas aligns with
    * the container). Also bound to the canvas controls widget "1:1" button.
    */
@@ -405,22 +491,26 @@ export class VsmRenderer {
   }
 
   /**
-   * Scale the canvas up. Clamped to `MAX_ZOOM` (6×).
+   * Scale the canvas up. Clamped to `MAX_ZOOM` (6×), unless
+   * {@link setInfiniteZoom} is on — then effectively unbounded.
    *
    * @param factor - Zoom multiplier applied to the current scale. Default `1.4`.
    */
   zoomIn(factor: number = 1.4): void {
-    this.zoom = Math.min(MAX_ZOOM, this.zoom * factor);
+    const max = this.infiniteZoom ? MAX_INF_ZOOM : MAX_ZOOM;
+    this.zoom = Math.min(max, this.zoom * factor);
     this.updateTransform();
   }
 
   /**
-   * Scale the canvas down. Clamped to `MIN_ZOOM` (0.1×).
+   * Scale the canvas down. Clamped to `MIN_ZOOM` (0.1×), unless
+   * {@link setInfiniteZoom} is on — then effectively unbounded.
    *
    * @param factor - Zoom divisor applied to the current scale. Default `1.4`.
    */
   zoomOut(factor: number = 1.4): void {
-    this.zoom = Math.max(MIN_ZOOM, this.zoom / factor);
+    const min = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;
+    this.zoom = Math.max(min, this.zoom / factor);
     this.updateTransform();
   }
 
@@ -473,7 +563,13 @@ export class VsmRenderer {
     renderEnvironmentLayer(this.layers.env, this.system, (e) => this.emitEvent(e), this.colors);
     this.renderChannelsLayer();
     renderMetasystemLayer(this.layers.meta, this.system, (e) => this.emitEvent(e), this.colors);
-    renderUnitsLayer(this.layers.units, this.system, (e) => this.emitEvent(e), this.colors);
+    renderUnitsLayer(
+      this.layers.units,
+      this.system,
+      (e) => this.emitEvent(e),
+      this.colors,
+      this.recursive ? { depth: this.recursionDepth, channels: this.channels } : undefined
+    );
     renderTopLayer(this.layers.top, this.colors);
 
     // Draw all layers
@@ -835,8 +931,10 @@ export class VsmRenderer {
       const direction = e.evt.deltaY > 0 ? -1 : 1;
       const newScale = oldScale * (1 + direction * 0.1);
 
-      // Clamp scale
-      if (newScale < MIN_ZOOM || newScale > MAX_ZOOM) return;
+      // Clamp scale (effectively unbounded when infiniteZoom is on)
+      const minZoom = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;
+      const maxZoom = this.infiniteZoom ? MAX_INF_ZOOM : MAX_ZOOM;
+      if (newScale < minZoom || newScale > maxZoom) return;
 
       // Zoom around pointer
       const mousePointTo = {
@@ -852,6 +950,11 @@ export class VsmRenderer {
       };
 
       stage.position(newPos);
+      // Sync internal zoom/pan state so zoomIn/zoomOut buttons, fitView and
+      // resize() compose with wheel zoom instead of resetting to this.zoom
+      this.zoom = stage.scaleX();
+      this.panX = stage.x();
+      this.panY = stage.y();
       stage.batchDraw();
     });
 

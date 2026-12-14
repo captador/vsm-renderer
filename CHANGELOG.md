@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Recursive mode (`recursive` option / `setRecursive()`): every holon's S1 box is filled with a miniature of its whole child VSM (channels, metasystem, units — same renderers as the top level, rotated so its ops→metasystem axis lies exactly on the unit's op-circle→square diagonal and anchored so child S1s fit the parent op circle and the child's S5/S4/S3 bars sit in a rotated translucent frame at the parent square — the frame deliberately excludes the S2/S3* triangles to stay small; the parent op circle is enlarged to match the frame box, and the miniature is clipped to the union of circle and frame so rows never overlap), recursively for `recursionDepth` levels (default 10, `Infinity` allowed); zooming magnifies the miniature vector-crisp like the first level. Inside miniatures, env-bound channels (eye-loops, a, g) are skipped and the environment layer is skipped below `ENV_LAYER_MIN_DEPTH` remaining levels (default 3). Enabling recursive mode auto-enables infinite zoom; unit outlines keep constant width under zoom
+- Infinite zoom (`infiniteZoom` option / `setInfiniteZoom()`): unbounded `zoomIn`/`zoomOut`/wheel zoom beyond `MIN_ZOOM`/`MAX_ZOOM` for exploring deep recursion levels; wheel zoom now stays in sync with the zoom buttons
+- Demo app: "Show all recursion levels" toggle with re-rendering and 11-level sample data
+- Tests for recursive rendering and infinite zoom (`tests/recursion.test.ts`)
 - Complete modular VSM renderer implementation
 - Component-based renderers (Channel, Environment, Metasystem, TopLayer, Units)
 - Main VsmRenderer class with zoom/pan, channel toggling

@@ -29,7 +29,8 @@ export function renderEnvironmentLayer(
   layer: Konva.Layer,
   system: VsmSystem,
   emit: (e: VsmEvent) => void,
-  colors: Palette = COLORS
+  colors: Palette = COLORS,
+  opts?: { eyeLoops?: boolean }
 ): void {
   const n = system.s1.length;
   const envLen = system.environments.length;
@@ -166,6 +167,10 @@ export function renderEnvironmentLayer(
   layer.add(envGroup);
 
   // --- Eye-loops: only for env blobs explicitly mapped to an S1 unit ---
+  // Skipped inside recursion miniatures (opts.eyeLoops === false): the env
+  // column is clipped out of the holon's ops box, so the loop arrows would
+  // dangle into it.
+  if (opts?.eyeLoops === false) return;
   const eyeGroup = new Konva.Group({ opacity: 0.85 });
   for (let i = 0; i < envLen; i++) {
     if (rowOfEnv[i] >= n) continue; // unmapped slice — no connection to S1

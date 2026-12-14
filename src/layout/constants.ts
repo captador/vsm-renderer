@@ -90,3 +90,37 @@ export const MAX_ZOOM = 6;
 
 /** Minimum zoom scale factor. */
 export const MIN_ZOOM = 0.1;
+
+// ── Recursion ─────────────────────────────────────────────────────────────────
+
+/**
+ * Default number of recursion levels rendered inside each holon when
+ * `recursive` mode is on. `10` covers deep VSM hierarchies; `Infinity`
+ * renders the whole tree.
+ */
+export const DEFAULT_RECURSION_DEPTH = 10;
+
+/**
+ * Remaining recursion depth at or above which a miniature still renders its
+ * environment layer. Below this the env blobs are sub-pixel noise at the
+ * fitted mini scale and are the most shape-heavy layer, so they are skipped
+ * ("low recursions" don't draw env for now).
+ */
+export const ENV_LAYER_MIN_DEPTH = 3;
+
+/**
+ * Padding in canonical pixels around the metasystem bars (S5/S4/S3) used for
+ * the rotated translucent frame drawn around a miniature's metasystem.
+ * The frame intentionally excludes the S2/S3* triangles so it stays small.
+ */
+export const MINI_FRAME_PAD = 12;
+
+/**
+ * Numerically safe bounds used instead of `MIN_ZOOM`/`MAX_ZOOM` when
+ * `infiniteZoom` is on — effectively unbounded, but kept finite so canvas
+ * transforms never degenerate.
+ */
+export const MAX_INF_ZOOM = 1e9;
+
+/** Lower bound for `infiniteZoom` mode. */
+export const MIN_INF_ZOOM = 1e-9;

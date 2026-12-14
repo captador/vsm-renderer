@@ -57,6 +57,7 @@ const renderer = new VsmRenderer({
 
 - Full Beer-style VSM layout: S1–S5, S3\*, all 7 channels (a–g), environment column
 - Recursive holons: S1 units can contain nested VSMs; thicker border signals drillability
+- Recursive mode (`setRecursive(true)`): show all recursion levels at once — each holon's S1 box contains a miniature of its whole child VSM (same renderers as the top level, rotated so its ops→metasystem axis lies on the unit's diagonal; child S1s land in the parent op circle — enlarged to match the metasystem box — and the child's S5/S4/S3 bars in a small rotated translucent frame at the square; S2/S3* stay outside the frame, env-bound channels and env are skipped inside minis at depth — no overlap between S1s), recursively for `recursionDepth` levels (default 10, `Infinity` allowed); zoom in and the miniature magnifies vector-crisp until it looks like the first level. Recursive mode auto-enables `setInfiniteZoom` for unbounded zoom into deep levels
 - Internal drill-down stack: double-clicking a holon drills in; double-clicking the background drills up; `drillDown` / `drillUp` events keep the host in sync
 - Channel toggling: each channel independently shown/hidden at O(1) cost
 - Click and double-click events on every diagram element (metasystem bars, triangles, S1 units, env blobs, background)

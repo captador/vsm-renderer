@@ -47,6 +47,11 @@ export {
   SPINE_X,
   MAX_ZOOM,
   MIN_ZOOM,
+  MAX_INF_ZOOM,
+  MIN_INF_ZOOM,
+  DEFAULT_RECURSION_DEPTH,
+  ENV_LAYER_MIN_DEPTH,
+  MINI_FRAME_PAD,
   rowY,
   canvasHeight,
 } from './layout';

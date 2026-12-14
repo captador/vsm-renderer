@@ -68,13 +68,19 @@ function createSystem(name: string, s1Units: S1Unit[]): VsmSystem {
   };
 }
 
+// Recursion demo depth: 11 levels (0..10) so the "show all recursions" mode
+// has more than the minimum 10 levels to render. Branching stays small below
+// the top levels to keep the scene graph light.
+const DEMO_RECURSION_DEPTH = 10;
+
 function createNestedVSM(depth: number = 0, unitCount: number = 3): VsmSystem {
   const units: S1Unit[] = [];
   for (let i = 0; i < unitCount; i++) {
     const letter = String.fromCharCode(97 + i);
     const unitName =
       depth === 0 ? `Operations Unit ${letter.toUpperCase()}` : `Sub-Unit ${letter.toUpperCase()}`;
-    const nestedVSM = depth < 2 ? createNestedVSM(depth + 1, 2) : undefined;
+    const nestedVSM =
+      depth < DEMO_RECURSION_DEPTH ? createNestedVSM(depth + 1, depth === 0 ? 2 : 1) : undefined;
     units.push(createS1Unit(`${letter}-${depth}`, unitName, nestedVSM));
   }
   return createSystem(`Level-${depth}`, units);
@@ -159,6 +165,7 @@ const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
   const [theme, setTheme] = useState<RendererTheme>(initialTheme);
   const [channels, setChannels] = useState<ChannelVisibility>(ALL_CHANNELS_ON);
+  const [recursive, setRecursive] = useState(false);
   const [selectedElement, setSelectedElement] = useState<{
     type: string;
     id: string;
@@ -301,6 +308,13 @@ const App: React.FC = () => {
     rendererRef.current?.setChannels(channels);
   }, [channels]);
 
+  // Toggle "show all recursion levels at once" with re-rendering. Enabling
+  // recursive mode also switches on infinite zoom automatically, so deep
+  // nesting levels can be reached by zooming in.
+  useEffect(() => {
+    rendererRef.current?.setRecursive(recursive);
+  }, [recursive]);
+
   // Apply theme to the page chrome and the diagram itself
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -338,6 +352,10 @@ const App: React.FC = () => {
 
   const handleToggleChannel = useCallback((channel: ChannelId) => {
     setChannels((prev) => ({ ...prev, [channel]: !prev[channel] }));
+  }, []);
+
+  const handleToggleRecursive = useCallback(() => {
+    setRecursive((v) => !v);
   }, []);
 
   const handleToggleAllChannels = useCallback(() => {
@@ -473,6 +491,22 @@ const App: React.FC = () => {
                 Up
               </button>
             </div>
+          </div>
+          <div className="section">
+            <h3>Recursion</h3>
+            <button
+              className={`channel-btn ${recursive ? 'on' : ''}`}
+              onClick={handleToggleRecursive}
+            >
+              {recursive ? 'Hide' : 'Show'} all recursion levels
+            </button>
+            {recursive && (
+              <p className="hint">
+                All {DEMO_RECURSION_DEPTH + 1} levels render at once inside each holon. Infinite
+                zoom is on — scroll or use + to zoom into nested S1 levels; double-click a unit to
+                drill in.
+              </p>
+            )}
           </div>
           <div className="section">
             <h3>Channels</h3>

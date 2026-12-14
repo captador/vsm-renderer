@@ -39,17 +39,20 @@ const renderer = new VsmRenderer({
 
 All options are passed as a single object to `new VsmRenderer(options)`.
 
-| Option       | Type                         | Required | Default         | Description                                                                 |
-| ------------ | ---------------------------- | -------- | --------------- | --------------------------------------------------------------------------- |
-| `container`  | `HTMLElement \| string`      | yes      | —               | DOM element or CSS selector (`'#my-div'`) that receives the canvas          |
-| `system`     | `VsmSystem`                  | yes      | —               | Initial VSM data tree to render                                             |
-| `onEvent`    | `(event: VsmEvent) => void`  | no       | —               | Callback fired for every user interaction and lifecycle event               |
-| `channels`   | `Partial<ChannelVisibility>` | no       | all on except g | Initial channel visibility; omitted channels keep their defaults            |
-| `width`      | `number`                     | no       | `900`           | Canvas width in pixels                                                      |
-| `height`     | `number`                     | no       | `1100`          | Canvas height in pixels                                                     |
-| `levelLabel` | `string`                     | no       | —               | Context label shown above the system name (e.g. the drilled-into unit name) |
-| `theme`      | `'light' \| 'dark'`          | no       | `'light'`       | Diagram color theme; change at runtime with `setTheme()`                    |
-| `autoResize` | `boolean`                    | no       | `false`         | Observe the container with a `ResizeObserver` and auto-call `resize()`      |
+| Option           | Type                         | Required | Default         | Description                                                                                               |
+| ---------------- | ---------------------------- | -------- | --------------- | --------------------------------------------------------------------------------------------------------- |
+| `container`      | `HTMLElement \| string`      | yes      | —               | DOM element or CSS selector (`'#my-div'`) that receives the canvas                                        |
+| `system`         | `VsmSystem`                  | yes      | —               | Initial VSM data tree to render                                                                           |
+| `onEvent`        | `(event: VsmEvent) => void`  | no       | —               | Callback fired for every user interaction and lifecycle event                                             |
+| `channels`       | `Partial<ChannelVisibility>` | no       | all on except g | Initial channel visibility; omitted channels keep their defaults                                          |
+| `width`          | `number`                     | no       | `900`           | Canvas width in pixels                                                                                    |
+| `height`         | `number`                     | no       | `1100`          | Canvas height in pixels                                                                                   |
+| `levelLabel`     | `string`                     | no       | —               | Context label shown above the system name (e.g. the drilled-into unit name)                               |
+| `theme`          | `'light' \| 'dark'`          | no       | `'light'`       | Diagram color theme; change at runtime with `setTheme()`                                                  |
+| `autoResize`     | `boolean`                    | no       | `false`         | Observe the container with a `ResizeObserver` and auto-call `resize()`                                    |
+| `recursive`      | `boolean`                    | no       | `false`         | Show all recursion levels at once inside every holon; change with `setRecursive()`                        |
+| `recursionDepth` | `number`                     | no       | `10`            | How many recursion levels are rendered inside each holon when `recursive` is on (`Infinity` = whole tree) |
+| `infiniteZoom`   | `boolean`                    | no       | `false`         | Unbounded zoom (no `MIN_ZOOM`/`MAX_ZOOM` clamp); change with `setInfiniteZoom()`                          |
 
 The container element will have `position: relative` set on it and will receive three injected children: the Konva `div.konvajs-content` wrapper, the controls overlay `div` (top-right), and the system label overlay `div` (top-left).
 
@@ -105,11 +108,30 @@ Channel IDs: `a` environmental overlaps, `b` S3\* audit, `c` op dependencies, `d
 
 ### `zoomIn(factor?: number): void`
 
-Scale the canvas up by `factor` (default `1.4`). Clamped to `MAX_ZOOM = 6`.
+Scale the canvas up by `factor` (default `1.4`). Clamped to `MAX_ZOOM = 6`, unless `infiniteZoom` is on (see `setInfiniteZoom()`), in which case zoom is effectively unbounded. Wheel zoom and the zoom buttons share the same internal zoom state, so they compose.
 
 ### `zoomOut(factor?: number): void`
 
-Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`.
+Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`, unless `infiniteZoom` is on.
+
+### `setRecursive(recursive: boolean): void`
+
+Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is filled with a miniature of its child VSM — the child diagram (S5/S4/S3 bars, S2/S3\* triangles, channels, S1 rows, and env blobs at the upper levels) rendered by the same layer renderers as the top level, rotated so its ops→metasystem axis lies exactly on the unit's op-circle→square diagonal (≈45° clockwise, computed per child from the S1-row anchor — unmapped env slices don't shift it) and anchored so the child's S1 ops column lands inside the parent op circle while the child's S5/S4/S3 bars sit in a rotated translucent white frame at the parent's management square. The frame wraps only the metasystem bars (`MINI_FRAME_PAD` padding) — the S2/S3 triangles deliberately stay outside it so the box stays small. The parent op circle is enlarged (filled holons only) to match the frame box width, and the miniature is clipped to the union of the circle and the frame, so it never overlaps neighbouring S1 rows. Inside miniatures, env-bound channels (eye-loops, channel a overlaps, channel g algedonic) are skipped, and the environment layer is skipped below `ENV_LAYER_MIN_DEPTH` remaining recursion levels (sub-pixel noise down there). Recursion continues up to `recursionDepth` levels. Each S1 box is thus a window into its child system; zooming magnifies the miniature (vector-crisp) until it looks identical to the first level. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
+
+Enabling recursive mode also enables infinite zoom (deep nesting levels are sub-pixel at the default `MAX_ZOOM` clamp); disabling it restores the clamp unless `infiniteZoom` was set explicitly. Unit outlines use constant-width strokes under zoom, so nested levels stay crisp when zoomed in far.
+
+```typescript
+renderer.setRecursive(true); // fractal view of the whole hierarchy
+renderer.setRecursive(false); // back to drill-down-only
+```
+
+### `setRecursionDepth(depth: number): void`
+
+Set how many recursion levels are rendered inside each holon in recursive mode. Default `10`; pass `Infinity` to render the whole tree however deep it goes. Re-renders the diagram.
+
+### `setInfiniteZoom(infinite: boolean): void`
+
+Toggle infinite zoom: `zoomIn()` / `zoomOut()` and the mouse wheel are no longer clamped to `MIN_ZOOM`/`MAX_ZOOM` (kept only within a numerically safe range), so deeply nested recursion levels can be reached by zooming in. Turning it off clamps the current zoom back into the default range. Useful together with `setRecursive(true)`.
 
 ### `fitView(): void`
 
@@ -303,14 +325,14 @@ Default: `{ a: true, b: true, c: true, d: true, e: true, f: true, g: false }`.
 
 The renderer uses **six Konva layers** stacked bottom-to-top:
 
-| Layer       | Renderer module      | Contents                                                        |
-| ----------- | -------------------- | --------------------------------------------------------------- |
-| `env`       | EnvironmentRenderer  | Outer silhouette, future-env blob, sub-env blobs, eye-loops     |
-| `channels`  | ChannelRenderer      | Seven channel groups (a–g), each a `Konva.Group`                |
-| `meta`      | MetasystemRenderer   | S5/S4/S3 bars, S3\*/S2 triangles, spine connectors, elbow feeds |
-| `units`     | UnitsRenderer        | S1 op circles, mgmt rects, diagonal connectors, label tooltip   |
-| `top`       | TopLayerRenderer     | S5 dampening arms, S3↔S4 homeostat arrows                       |
-| `selection` | VsmRenderer (inline) | Dashed-border highlight shapes for the selected element         |
+| Layer       | Renderer module      | Contents                                                                                                                       |
+| ----------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `env`       | EnvironmentRenderer  | Outer silhouette, future-env blob, sub-env blobs, eye-loops (eye-loops skippable via `opts.eyeLoops`, used by recursion minis) |
+| `channels`  | ChannelRenderer      | Seven channel groups (a–g), each a `Konva.Group`                                                                               |
+| `meta`      | MetasystemRenderer   | S5/S4/S3 bars, S3\*/S2 triangles, spine connectors, elbow feeds                                                                |
+| `units`     | UnitsRenderer        | S1 op circles, mgmt rects, diagonal connectors, label tooltip                                                                  |
+| `top`       | TopLayerRenderer     | S5 dampening arms, S3↔S4 homeostat arrows                                                                                      |
+| `selection` | VsmRenderer (inline) | Dashed-border highlight shapes for the selected element                                                                        |
 
 All six layers are added to a single `Konva.Stage`. The selection layer is the topmost so highlights are never obscured.
 
@@ -338,32 +360,37 @@ All six layers are added to a single `Konva.Stage`. The selection layer is the t
 
 Key values driving the coordinate system:
 
-| Constant        | Value                                    | Description                                      |
-| --------------- | ---------------------------------------- | ------------------------------------------------ |
-| `CANVAS_WIDTH`  | `900`                                    | Default stage width                              |
-| `CANVAS_HEIGHT` | `1100`                                   | Default stage height                             |
-| `S5`            | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)            |
-| `S4`            | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                              |
-| `S3`            | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                              |
-| `S3STAR`        | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                  |
-| `S2`            | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                      |
-| `CIRCLE_X`      | `490`                                    | X centre of S1 operation circles                 |
-| `CIRCLE_R`      | `25`                                     | Radius of S1 operation circles                   |
-| `SQ_CX`         | `568`                                    | X centre of S1 management squares                |
-| `SQ_W`          | `102`                                    | Width of S1 management squares                   |
-| `SQ_H`          | `48`                                     | Height of S1 management squares                  |
-| `S1_MGMT_DY`    | `48`                                     | Vertical offset: mgmt square above op circle     |
-| `SPINE_X`       | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)    |
-| `CMD_L`         | `561`                                    | Left command line X (channel e spine)            |
-| `CMD_R`         | `575`                                    | Right resource line X (channel d spine)          |
-| `AUDIT_X`       | `458`                                    | S3\* audit drop line X (channel b)               |
-| `LADDER_L`      | `680`                                    | Left edge of S2 coordination ladder (channel f)  |
-| `LADDER_R`      | `702`                                    | Right edge of S2 coordination ladder (channel f) |
-| `ROW_0`         | `380`                                    | Y of the first S1 row (index 0)                  |
-| `ROW_H`         | `112`                                    | Vertical step between consecutive S1 rows        |
-| `ENV_X`         | `200`                                    | X centre of the environment column               |
-| `MAX_ZOOM`      | `6`                                      | Maximum zoom factor                              |
-| `MIN_ZOOM`      | `0.1`                                    | Minimum zoom factor                              |
+| Constant                  | Value                                    | Description                                                |
+| ------------------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| `CANVAS_WIDTH`            | `900`                                    | Default stage width                                        |
+| `CANVAS_HEIGHT`           | `1100`                                   | Default stage height                                       |
+| `S5`                      | `{ x:493, y:42, width:150, height:46 }`  | S5 bar bounding box (top-left corner)                      |
+| `S4`                      | `{ x:493, y:112, width:150, height:38 }` | S4 bar bounding box                                        |
+| `S3`                      | `{ x:493, y:194, width:150, height:48 }` | S3 bar bounding box                                        |
+| `S3STAR`                  | `{ cx:360, topY:230, botY:285 }`         | S3\* inverted triangle geometry                            |
+| `S2`                      | `{ cx:748, topY:230, botY:285 }`         | S2 upward triangle geometry                                |
+| `CIRCLE_X`                | `490`                                    | X centre of S1 operation circles                           |
+| `CIRCLE_R`                | `25`                                     | Radius of S1 operation circles                             |
+| `SQ_CX`                   | `568`                                    | X centre of S1 management squares                          |
+| `SQ_W`                    | `102`                                    | Width of S1 management squares                             |
+| `SQ_H`                    | `48`                                     | Height of S1 management squares                            |
+| `S1_MGMT_DY`              | `48`                                     | Vertical offset: mgmt square above op circle               |
+| `SPINE_X`                 | `568`                                    | Metasystem spine X (S5/S4/S3 bars centred on)              |
+| `CMD_L`                   | `561`                                    | Left command line X (channel e spine)                      |
+| `CMD_R`                   | `575`                                    | Right resource line X (channel d spine)                    |
+| `AUDIT_X`                 | `458`                                    | S3\* audit drop line X (channel b)                         |
+| `LADDER_L`                | `680`                                    | Left edge of S2 coordination ladder (channel f)            |
+| `LADDER_R`                | `702`                                    | Right edge of S2 coordination ladder (channel f)           |
+| `ROW_0`                   | `380`                                    | Y of the first S1 row (index 0)                            |
+| `ROW_H`                   | `112`                                    | Vertical step between consecutive S1 rows                  |
+| `ENV_X`                   | `200`                                    | X centre of the environment column                         |
+| `MAX_ZOOM`                | `6`                                      | Maximum zoom factor                                        |
+| `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                        |
+| `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                 |
+| `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                 |
+| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode      |
+| `ENV_LAYER_MIN_DEPTH`     | `3`                                      | Miniatures below this remaining depth skip the env layer   |
+| `MINI_FRAME_PAD`          | `12`                                     | Padding around the S5/S4/S3 bars in the rotated mini frame |
 
 Row Y coordinates are computed by `rowY(i) = ROW_0 + i * ROW_H`. Management square Y centre is `rowY(i) - S1_MGMT_DY`.
 
@@ -383,6 +410,7 @@ src/
 │   ├── ChannelRenderer.ts   # Channels a–g as Konva.Groups
 │   ├── EnvironmentRenderer.ts # Environment blobs, eye-loops
 │   ├── MetasystemRenderer.ts  # S2–S5 bars, triangles, spine connectors
+│   ├── RecursionRenderer.ts   # Recursive holon fill (recursive mode): miniature in op circle + rotated frame around the S5/S4/S3 bars
 │   ├── TopLayerRenderer.ts    # S5 arms, homeostat arrows
 │   └── UnitsRenderer.ts       # S1 circles, squares, diagonal lines, tooltip
 └── utils/
