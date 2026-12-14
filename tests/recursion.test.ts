@@ -262,21 +262,23 @@ function mockLayer() {
 /**
  * Expected miniature geometry for a 1-S1-row child (the makeChain fixture),
  * derived from the public layout constants — mirrors holonMiniGeometry().
+ * The frame centre sits at circle centre + (SQ_DX, SQ_DY) — the same
+ * circle→square diagonal a one-level rendering uses.
  */
 function expectedMiniGeom() {
-  const metaCX = S5.x + S5.width / 2;
-  const metaCY = (S5.y + S3.y + S3.height) / 2;
   const sqDx = SQ_CX - CIRCLE_X;
   const sqDy = -S1_MGMT_DY;
-  const fit = Math.hypot(sqDx, sqDy) / Math.hypot(metaCX - CIRCLE_X, metaCY - ROW_0);
+  const s3cX = S3.x + S3.width / 2;
+  const s3cY = S3.y + S3.height / 2;
+  const fit = Math.hypot(sqDx, sqDy) / Math.hypot(s3cX - CIRCLE_X, s3cY - ROW_0);
   const rotationDeg =
-    ((Math.atan2(sqDy, sqDx) - Math.atan2(metaCY - ROW_0, metaCX - CIRCLE_X)) * 180) / Math.PI;
+    ((Math.atan2(sqDy, sqDx) - Math.atan2(s3cY - ROW_0, s3cX - CIRCLE_X)) * 180) / Math.PI;
   const metaW = S5.width + 2 * MINI_FRAME_PAD;
   const metaH = S3.y + S3.height - S5.y + 2 * MINI_FRAME_PAD;
   const rad = (rotationDeg * Math.PI) / 180;
   const frameW = (metaW * Math.abs(Math.cos(rad)) + metaH * Math.abs(Math.sin(rad))) * fit;
   const opsR = Math.max(CIRCLE_R, frameW / 2);
-  return { metaCX, metaCY, sqDx, sqDy, fit, rotationDeg, metaW, metaH, frameW, opsR };
+  return { sqDx, sqDy, s3cX, s3cY, fit, rotationDeg, metaW, metaH, frameW, opsR };
 }
 
 function lastScaleX(): number {
@@ -354,7 +356,7 @@ describe('renderHolonFill()', () => {
     expect(registry.groups.length).toBeGreaterThan(10);
   });
 
-  it('rotates the miniature so its ops→metasystem axis lies exactly on the parent diagonal', () => {
+  it('positions circle and box like a one-level rendering, with the S3→ops axis exactly on that diagonal', () => {
     const parent = { add: vi.fn() };
     renderHolonFill(parent as unknown as Konva.Container, makeUnit('h', makeChain(3)), 490, 380, {
       depth: ENV_LAYER_MIN_DEPTH,
@@ -370,14 +372,24 @@ describe('renderHolonFill()', () => {
     expect(inner!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
     expect(inner!.opts?.scaleX as number).toBeCloseTo(g.fit, 9);
     expect(inner!.opts?.scaleX as number).toBeLessThan(1); // fitted so the holon fits the boxes
-    expect(Math.abs(g.rotationDeg - 45)).toBeLessThan(10); // still ≈45° clockwise
-    // the frame (metasystem box) lands exactly on the parent mgmt square:
-    // circle centre (490, 380) + (SQ_DX, SQ_DY)
+    expect(g.rotationDeg).toBeGreaterThan(0); // clockwise, acute (≈33–45° depending on row count)
+    expect(g.rotationDeg).toBeLessThan(90);
+    // the frame (metasystem box) group sits at the mapped S3 centre, exactly at
+    // circle centre + (SQ_DX, SQ_DY) — the one-level circle→square diagonal
     const frame = registry.groups.find((gr) => gr.opts?.name === 'holon-frame');
     expect(frame).toBeDefined();
     expect(frame!.opts?.x as number).toBeCloseTo(490 + g.sqDx, 9);
     expect(frame!.opts?.y as number).toBeCloseTo(380 + g.sqDy, 9);
     expect(frame!.opts?.rotation as number).toBeCloseTo(g.rotationDeg, 9);
+    // mapping the canonical S3 bar centre through the mini transform lands
+    // exactly on that same diagonal point (the frame group origin)
+    const rad = (g.rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const s3x = 490 + g.fit * ((g.s3cX - CIRCLE_X) * cos - (g.s3cY - ROW_0) * sin);
+    const s3y = 380 + g.fit * ((g.s3cX - CIRCLE_X) * sin + (g.s3cY - ROW_0) * cos);
+    expect(s3x).toBeCloseTo(490 + g.sqDx, 9);
+    expect(s3y).toBeCloseTo(380 + g.sqDy, 9);
     expect(registry.shapes).toBeGreaterThan(50);
   });
 
@@ -418,7 +430,9 @@ describe('renderHolonFill()', () => {
     const oldMetaH = S2.botY - S5.y;
     const oldWidth = (oldMetaW + oldMetaH) * Math.SQRT1_2 * g.fit;
     expect(box!.width as number).toBeLessThan(oldWidth * 0.75);
-    expect(box!.opacity).toBe(0.4);
+    // solid white background, not translucent
+    expect(box!.fill).toBe(COLORS.white);
+    expect(box!.opacity ?? 1).toBe(1);
   });
 
   it('disables env-bound channels (a, g) and eye-loops inside the miniature', () => {
@@ -558,7 +572,7 @@ describe('renderUnitsLayer() with recursion', () => {
     expect(registry.groups.length).toBe(without.groups);
   });
 
-  it('enlarges the op circle of filled holons to match the metasystem frame box', () => {
+  it('enlarges the op circle of filled holons but keeps the one-level position', () => {
     const system = makeChain(2);
     renderUnitsLayer(mockLayer(), system, vi.fn(), COLORS, {
       depth: 5,
@@ -568,12 +582,17 @@ describe('renderUnitsLayer() with recursion', () => {
     const expected = holonMiniGeometry(system.s1[0].children!).opsR;
     expect(expected).toBeGreaterThan(CIRCLE_R);
     expect(op!.radius as number).toBeCloseTo(expected, 9);
+    // same position as a one-level rendering: (CIRCLE_X, rowY)
+    expect(op!.x as number).toBe(CIRCLE_X);
+    expect(op!.y as number).toBe(ROW_0);
 
-    // without recursion the standard radius is kept
+    // without recursion the standard radius is kept too
     registry.circles.length = 0;
     renderUnitsLayer(mockLayer(), system, vi.fn(), COLORS);
     const plain = registry.circles.find((c) => c.name === 's1-op-0');
     expect(plain!.radius as number).toBe(CIRCLE_R);
+    expect(plain!.x as number).toBe(CIRCLE_X);
+    expect(plain!.y as number).toBe(ROW_0);
   });
 });
 

@@ -61,8 +61,9 @@ export function renderUnitsLayer(
     const my = y - S1_MGMT_DY; // mgmt square centre Y
     const isHolon = Boolean(unit.children);
     // In recursive mode a holon's box is filled with its child VSM; the
-    // fill replaces the name label and the [+] marker. The op circle is
-    // enlarged to match the metasystem frame box so the child's S1s fit.
+    // fill replaces the name label and the [+] marker. The op circle keeps
+    // the one-level position (CIRCLE_X, y) and is only enlarged to match the
+    // metasystem frame box so the child's S1s fit.
     const filled = isHolon && fillDepth >= 1;
     const opRadius = filled ? holonMiniGeometry(unit.children!).opsR : CIRCLE_R;
     const borderSW = 2;
