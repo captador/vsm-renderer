@@ -29,6 +29,12 @@ import {
  * resource/coordination rungs, algedonic origin) come from the unit `glyphs`
  * (default: plain one-level glyphs), so channels meet enlarged holon circles
  * and rotated holon frames at their outlines in recursive mode.
+ *
+ * Channels b–g link S1 units to each other and to the metasystem, so they
+ * reach every S1 unit whether or not an environment blob is mapped to it
+ * (several units often share one environment, and a blob maps to one unit
+ * only). Only the S1↔environment eye-loops depend on the `s1Id` mapping
+ * (see EnvironmentRenderer).
  */
 export function renderChannelLayer(
   layer: Konva.Layer,
@@ -39,22 +45,13 @@ export function renderChannelLayer(
 ): Record<ChannelId, Konva.Group> {
   const n = system.s1.length;
   const envLen = system.environments.length;
-  // Explicit mapping via EnvBlob.s1Id: channels touch only S1 units that have
-  // a mapped environment blob. Adding env blobs without mapping them must
-  // not draw any S1↔env channels.
-  const mappedRows = system.s1
-    .map((u, i) => (system.environments.some((e) => e.s1Id === u.id) ? i : -1))
-    .filter((i) => i >= 0);
-  const mappedCount = mappedRows.length;
   const rowOfEnv = envRows(system);
   const lastRow = Math.max(n, 1) - 1;
   const lastY = rowY(lastRow);
-  const lastMappedRow = mappedCount > 0 ? mappedRows[mappedCount - 1] : 0;
-  const lastMappedY = rowY(lastMappedRow);
   const glyph = (i: number) => glyphs[i] ?? plainGlyph(rowY(i));
   // Mgmt attachment height of a row: the box centre (square or holon frame)
   const mgmtY = (i: number) => glyph(i).mgmt.y;
-  const lastMgmtY = mgmtY(lastMappedRow);
+  const lastMgmtY = mgmtY(lastRow);
   const groups = {} as Record<ChannelId, Konva.Group>;
 
   // Create one group per channel
@@ -100,12 +97,12 @@ export function renderChannelLayer(
   // -------------------------------------------------------------------------
   groups.b.add(
     new Konva.Line({
-      points: [S3STAR.cx, S3STAR.botY - 2, S3STAR.cx, lastMappedY],
+      points: [S3STAR.cx, S3STAR.botY - 2, S3STAR.cx, lastY],
       stroke: colors.red,
       strokeWidth: 3.6,
     })
   );
-  for (const i of mappedRows) {
+  for (let i = 0; i < n; i++) {
     const y = rowY(i);
     groups.b.add(
       new Konva.Line({
@@ -119,9 +116,8 @@ export function renderChannelLayer(
   // -------------------------------------------------------------------------
   // Channel c — Operational dependencies: wavy path between adjacent op circles
   // -------------------------------------------------------------------------
-  for (let k = 0; k < mappedCount - 1; k++) {
-    const i = mappedRows[k];
-    const j = mappedRows[k + 1];
+  for (let i = 0; i < n - 1; i++) {
+    const j = i + 1;
     groups.c.add(
       new Konva.Path({
         data: wave(glyph(i).op.x, rowY(i) + glyph(i).op.r, rowY(j) - glyph(j).op.r, 4),
@@ -142,7 +138,7 @@ export function renderChannelLayer(
       strokeWidth: 4.5,
     })
   );
-  for (const i of mappedRows) {
+  for (let i = 0; i < n; i++) {
     const my = mgmtY(i);
     groups.d.add(
       new Konva.Line({
@@ -174,7 +170,7 @@ export function renderChannelLayer(
       strokeWidth: 4.5,
     })
   );
-  for (const i of mappedRows) {
+  for (let i = 0; i < n; i++) {
     const my = mgmtY(i);
     // rung to the management box outline (square or rotated holon frame)
     const rungX = glyph(i).mgmt.x + boxHalfWidthAtCentre(glyph(i).mgmt) + 2;

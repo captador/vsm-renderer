@@ -58,9 +58,11 @@ export interface Metasystem {
  * A sub-environment blob — the local context of a single S1 unit.
  *
  * The blob is **mapped** only when `s1Id` references an existing S1 unit id;
- * it is then rendered on that unit's row with eye-loops and channels to it.
- * Blobs without a valid `s1Id` are not-mapped complexity slices: rendered
- * below all S1 rows with a distinct "?" style and no S1 connections.
+ * it is then rendered on that unit's row with eye-loops to it. Blobs without
+ * a valid `s1Id` are not-mapped complexity slices: rendered below all S1 rows
+ * with a distinct "?" style and no S1 connections. The mapping affects only
+ * the environment and its eye-loops: channels b–g reach every S1 unit, mapped
+ * or not.
  */
 export interface EnvBlob {
   id: string;
@@ -109,8 +111,8 @@ export interface VsmSystem {
   metasystem: Metasystem;
   /**
    * Environment blobs. Mapping to S1 units is explicit via each blob's
-   * `s1Id` — a blob renders on its S1 unit's row with eye-loops/channels only
-   * when mapped. The array may contain blobs without a valid `s1Id`; those are
+   * `s1Id` — a blob renders on its S1 unit's row with eye-loops only when
+   * mapped. The array may contain blobs without a valid `s1Id`; those are
    * rendered below all S1 rows as **not-mapped complexity slices** (distinct
    * style, "?" marker, no eye-loops), signalling environments whose S1
    * mapping has not been done yet.

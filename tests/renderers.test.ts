@@ -671,4 +671,38 @@ describe('renderChannelLayer()', () => {
     // 7 groups (one per channel) added to the layer
     expect(layer.add).toHaveBeenCalledTimes(7);
   });
+
+  // Shapes added to each channel group, by channel id
+  const shapeCounts = (groups: ReturnType<typeof renderChannelLayer>) =>
+    Object.fromEntries(
+      Object.entries(groups).map(([ch, g]) => [
+        ch,
+        (g as unknown as { add: ReturnType<typeof vi.fn> }).add.mock.calls.length,
+      ])
+    );
+
+  it('wires every S1 unit when several units share one environment blob', () => {
+    // A blob maps to one S1 unit only, so units sharing an environment with
+    // an earlier unit have no blob of their own — they must still get the
+    // dependency waves and the audit / resource / coordination rungs.
+    const system = makeSystem('shared', 3);
+    system.environments = [{ id: 'env-shared', s1Id: system.s1[0].id }, { id: 'env-unmapped' }];
+    const counts = shapeCounts(renderChannelLayer(mockLayer(), system, allChannels));
+
+    expect(counts.c).toBe(2); // waves 1a~1b and 1b~1c
+    expect(counts.b).toBe(1 + 3); // S3* vertical + a rung per unit
+    expect(counts.d).toBe(1 + 3); // resource vertical + a rung per unit
+    expect(counts.f).toBe(1 + 3); // S2 vertical + a rung per unit
+  });
+
+  it('wires every S1 unit when no environment blob is mapped', () => {
+    const system = makeSystem('no-env', 3);
+    system.environments = [];
+    const counts = shapeCounts(renderChannelLayer(mockLayer(), system, allChannels));
+
+    expect(counts.c).toBe(2);
+    expect(counts.b).toBe(4);
+    expect(counts.d).toBe(4);
+    expect(counts.f).toBe(4);
+  });
 });
