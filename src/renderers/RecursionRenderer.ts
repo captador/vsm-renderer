@@ -14,9 +14,13 @@
  *
  * Each window is a Konva group carrying the window's similarity transform and
  * clipped to its shape (in child coordinates), so nested levels compose by
- * plain group nesting. Window contents are decorative: the window group is
- * non-listening (Konva inherits that to the whole subtree) and their emit is
- * a no-op, so clicks keep operating on the top-level units.
+ * plain group nesting. Window contents are interactive like the top level:
+ * the child renderers emit through the holon's own emit, which prepends the
+ * holon's {@link HolonPathStep} to the event's `holonPath` and hands it to
+ * the emit of the diagram the holon is drawn in — so at the top the path
+ * holds every holon from the rendered system down to the clicked element.
+ * Click handlers cancel bubbling, so the innermost element wins over the
+ * holon unit around it.
  *
  * Level of detail: every filled holon gets a {@link HolonView} with empty
  * windows. With a view collector (the renderer's recursive mode) interiors
@@ -27,7 +31,7 @@
  */
 
 import Konva from 'konva';
-import type { ChannelVisibility } from '../types';
+import type { ChannelVisibility, HolonPathStep, VsmEvent } from '../types';
 import type { Palette } from '../utils/palette';
 import {
   composeSimilarity,
@@ -52,6 +56,13 @@ export interface HolonView {
   glyph: UnitGlyph;
   /** Maps the holon's diagram coordinates to top-level (stage content) coordinates. */
   world: Similarity;
+  /** The holon unit and its index in the `s1` of the system it is drawn in. */
+  step: HolonPathStep;
+  /**
+   * Emit of the diagram the holon is drawn in (it already prefixes the path
+   * of that diagram); events from the holon's interior go through it.
+   */
+  emit: (e: VsmEvent) => void;
   /** Op-circle window (child S1 units), empty until built. */
   ops: Konva.Group;
   /** Frame window (child metasystem), empty until built. */
@@ -70,7 +81,7 @@ export interface HolonCollector {
 }
 
 /** Konva group attributes of a similarity transform. */
-function groupTransform(t: Similarity) {
+export function groupTransform(t: Similarity) {
   return {
     x: t.x,
     y: t.y,
@@ -83,19 +94,31 @@ function groupTransform(t: Similarity) {
 }
 
 /**
- * The layer renderers only call add() while rendering (batchDraw/getStage are
- * used in hover handlers, which never fire on non-listening windows), so a
- * tiny shim redirects their output into a window group.
+ * The layer renderers add() their nodes while rendering and call
+ * batchDraw()/getStage() from hover handlers, so a tiny shim redirects their
+ * output into a window group and the hover calls to the group's real layer
+ * and stage.
  */
 function asLayer(group: Konva.Group): Konva.Layer {
   return {
     add: (node: Konva.Group | Konva.Shape) => {
       group.add(node);
     },
+    batchDraw: () => {
+      group.getLayer?.()?.batchDraw();
+    },
+    getStage: () => group.getStage?.() ?? null,
   } as unknown as Konva.Layer;
 }
 
-const noop = () => {};
+/**
+ * The event as seen one level up: `step` (the holon the element was drawn
+ * in) is prepended to its `holonPath`.
+ */
+export function withHolonStep(e: VsmEvent, step: HolonPathStep): VsmEvent {
+  const inner = 'holonPath' in e && e.holonPath ? e.holonPath : [];
+  return { ...e, holonPath: [step, ...inner] } as VsmEvent;
+}
 
 /** Only channel c (operational dependencies) lives entirely inside the op circle. */
 function opsWindowChannels(channels: ChannelVisibility): ChannelVisibility {
@@ -107,7 +130,6 @@ export function createOpsWindow(parent: Konva.Container, fill: HolonFill): Konva
   const clip = fill.opsClip;
   const win = new Konva.Group({
     ...groupTransform(fill.ops),
-    listening: false,
     name: 'holon-ops',
     clipFunc: (ctx: Konva.Context) => {
       ctx.arc(clip.x, clip.y, clip.r, 0, Math.PI * 2);
@@ -121,7 +143,6 @@ export function createOpsWindow(parent: Konva.Container, fill: HolonFill): Konva
 export function createMetaWindow(parent: Konva.Container, fill: HolonFill): Konva.Group {
   const win = new Konva.Group({
     ...groupTransform(fill.meta),
-    listening: false,
     name: 'holon-meta',
     clipX: fill.metaClip.x,
     clipY: fill.metaClip.y,
@@ -141,6 +162,8 @@ export function createMetaWindow(parent: Konva.Container, fill: HolonFill): Konv
 export function buildHolon(view: HolonView, options: HolonWindowOptions, lazy: boolean): void {
   const fill = view.glyph.fill!;
   const ops = asLayer(view.ops);
+  // Events of the interior reach the host with this holon in their path
+  const emit = (e: VsmEvent) => view.emit(withHolonStep(e, view.step));
   renderChannelLayer(
     ops,
     fill.child,
@@ -151,13 +174,13 @@ export function buildHolon(view: HolonView, options: HolonWindowOptions, lazy: b
   renderUnitsLayer(
     ops,
     fill.child,
-    noop,
+    emit,
     options.colors,
     { channels: options.channels },
     fill.units,
     lazy ? { views: view.children, world: composeSimilarity(view.world, fill.ops) } : undefined
   );
-  renderMetasystemLayer(asLayer(view.meta), fill.child, noop, options.colors);
+  renderMetasystemLayer(asLayer(view.meta), fill.child, emit, options.colors);
   view.built = true;
 }
 

@@ -424,3 +424,35 @@ function holonMarkers(op: CircleGeom): { s3star: Pt[]; s2: Pt[] } {
     s2: [local(side, a, -w, h), local(side, a, w, h), local(side, a, 0, -h)],
   };
 }
+
+// ── Holon paths ───────────────────────────────────────────────────────────────
+
+/** A filled holon placed in top-level coordinates. */
+export interface PlacedHolon {
+  /** The holon's glyph, in the coordinates of the diagram it is drawn in. */
+  glyph: UnitGlyph & { fill: HolonFill };
+  /** Maps that diagram's coordinates to top-level (stage content) coordinates. */
+  world: Similarity;
+}
+
+/**
+ * Follow a holon path — S1 indices, outermost first — down the glyph tree of
+ * the rendered system, composing the op-window transforms on the way.
+ *
+ * @returns the filled holons along the path with their world transforms, or
+ * `null` when a step is not a filled holon (e.g. beyond the recursion depth),
+ * i.e. the path does not match what is drawn.
+ */
+export function placeHolonPath(glyphs: UnitGlyph[], indices: number[]): PlacedHolon[] | null {
+  const placed: PlacedHolon[] = [];
+  let level = glyphs;
+  let world = IDENTITY;
+  for (const i of indices) {
+    const glyph = level[i];
+    if (!glyph?.fill) return null;
+    placed.push({ glyph: glyph as PlacedHolon['glyph'], world });
+    world = composeSimilarity(world, glyph.fill.ops);
+    level = glyph.fill.units;
+  }
+  return placed;
+}

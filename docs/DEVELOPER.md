@@ -39,20 +39,21 @@ const renderer = new VsmRenderer({
 
 All options are passed as a single object to `new VsmRenderer(options)`.
 
-| Option           | Type                         | Required | Default         | Description                                                                                               |
-| ---------------- | ---------------------------- | -------- | --------------- | --------------------------------------------------------------------------------------------------------- |
-| `container`      | `HTMLElement \| string`      | yes      | —               | DOM element or CSS selector (`'#my-div'`) that receives the canvas                                        |
-| `system`         | `VsmSystem`                  | yes      | —               | Initial VSM data tree to render                                                                           |
-| `onEvent`        | `(event: VsmEvent) => void`  | no       | —               | Callback fired for every user interaction and lifecycle event                                             |
-| `channels`       | `Partial<ChannelVisibility>` | no       | all on except g | Initial channel visibility; omitted channels keep their defaults                                          |
-| `width`          | `number`                     | no       | `900`           | Canvas width in pixels                                                                                    |
-| `height`         | `number`                     | no       | `1100`          | Canvas height in pixels                                                                                   |
-| `levelLabel`     | `string`                     | no       | —               | Context label shown above the system name (e.g. the drilled-into unit name)                               |
-| `theme`          | `'light' \| 'dark'`          | no       | `'light'`       | Diagram color theme; change at runtime with `setTheme()`                                                  |
-| `autoResize`     | `boolean`                    | no       | `false`         | Observe the container with a `ResizeObserver` and auto-call `resize()`                                    |
-| `recursive`      | `boolean`                    | no       | `false`         | Show all recursion levels at once inside every holon; change with `setRecursive()`                        |
-| `recursionDepth` | `number`                     | no       | `Infinity`      | How many recursion levels are rendered inside each holon when `recursive` is on (default: the whole tree) |
-| `infiniteZoom`   | `boolean`                    | no       | `false`         | Unbounded zoom (no `MIN_ZOOM`/`MAX_ZOOM` clamp); change with `setInfiniteZoom()`                          |
+| Option               | Type                         | Required | Default         | Description                                                                                                       |
+| -------------------- | ---------------------------- | -------- | --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `container`          | `HTMLElement \| string`      | yes      | —               | DOM element or CSS selector (`'#my-div'`) that receives the canvas                                                |
+| `system`             | `VsmSystem`                  | yes      | —               | Initial VSM data tree to render                                                                                   |
+| `onEvent`            | `(event: VsmEvent) => void`  | no       | —               | Callback fired for every user interaction and lifecycle event                                                     |
+| `channels`           | `Partial<ChannelVisibility>` | no       | all on except g | Initial channel visibility; omitted channels keep their defaults                                                  |
+| `width`              | `number`                     | no       | `900`           | Canvas width in pixels                                                                                            |
+| `height`             | `number`                     | no       | `1100`          | Canvas height in pixels                                                                                           |
+| `levelLabel`         | `string`                     | no       | —               | Context label shown above the system name (e.g. the drilled-into unit name)                                       |
+| `theme`              | `'light' \| 'dark'`          | no       | `'light'`       | Diagram color theme; change at runtime with `setTheme()`                                                          |
+| `autoResize`         | `boolean`                    | no       | `false`         | Observe the container with a `ResizeObserver` and auto-call `resize()`                                            |
+| `recursive`          | `boolean`                    | no       | `false`         | Show all recursion levels at once inside every holon; change with `setRecursive()`                                |
+| `recursionDepth`     | `number`                     | no       | `Infinity`      | How many recursion levels are rendered inside each holon when `recursive` is on (default: the whole tree)         |
+| `infiniteZoom`       | `boolean`                    | no       | `false`         | Unbounded zoom (no `MIN_ZOOM`/`MAX_ZOOM` clamp); change with `setInfiniteZoom()`                                  |
+| `drillOnDoubleClick` | `boolean`                    | no       | `true`          | Double-clicking a holon drills into it; `false` keeps the rendered system (change with `setDrillOnDoubleClick()`) |
 
 The container element will have `position: relative` set on it and will receive three injected children: the Konva `div.konvajs-content` wrapper, the controls overlay `div` (top-right), and the system label overlay `div` (top-left).
 
@@ -116,7 +117,7 @@ Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`, 
 
 ### `setRecursive(recursive: boolean): void`
 
-Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. Small S3\* ▽ and S2 △ markers sit in the gap between circle and frame — S3\* left of the connector pointing at the circle, S2 right of it pointing at the frame (`HOLON_TRIANGLE_*`). The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. **Level of detail:** a holon's interior is built only when its op circle is at least `HOLON_LOD_MIN_PX` device pixels in radius (CSS size × canvas pixel ratio, so a 3× screen shows deeper levels than a 1× screen at the same zoom) and the holon is within the viewport (plus a 25% margin); interiors that leave the viewport are hidden, and those that shrink below half the threshold are freed. The decision is the pure function `holonDetail()` (`src/layout/lod.ts`), applied on every render, zoom, pan and resize — the walk only descends into shown holons, so the per-frame cost follows what is visible, not the size of the tree. Re-renders the diagram; drill-down/up navigation keeps working on the top-level units. Default `false`.
+Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. Small S3\* ▽ and S2 △ markers sit in the gap between circle and frame — S3\* left of the connector pointing at the circle, S2 right of it pointing at the frame (`HOLON_TRIANGLE_*`). The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. **Level of detail:** a holon's interior is built only when its op circle is at least `HOLON_LOD_MIN_PX` device pixels in radius (CSS size × canvas pixel ratio, so a 3× screen shows deeper levels than a 1× screen at the same zoom) and the holon is within the viewport (plus a 25% margin); interiors that leave the viewport are hidden, and those that shrink below half the threshold are freed. The decision is the pure function `holonDetail()` (`src/layout/lod.ts`), applied on every render, zoom, pan and resize — the walk only descends into shown holons, so the per-frame cost follows what is visible, not the size of the tree. **Interaction:** everything drawn inside a holon is interactive like the top level — the child S1 units in the op circle, the child S5/S4/S3 bars in the frame, and the S3\* / S2 markers in the gap (which stand for the child system's S3\* / S2). Their events carry `holonPath` (see [Clicks inside holons](#clicks-inside-holons-holonpath)); click handlers stop bubbling, so the innermost element wins over the holon unit around it, and the click highlight follows the element into its holon. Re-renders the diagram; drill-down/up navigation keeps working (see `setDrillOnDoubleClick()`). Default `false`.
 
 Enabling recursive mode also enables infinite zoom (deep nesting levels are sub-pixel at the default `MAX_ZOOM` clamp); disabling it restores the clamp unless `infiniteZoom` was set explicitly. Unit outlines use constant-width strokes under zoom, so nested levels stay crisp when zoomed in far.
 
@@ -132,6 +133,10 @@ Set how many recursion levels are rendered inside each holon in recursive mode. 
 ### `setInfiniteZoom(infinite: boolean): void`
 
 Toggle infinite zoom: `zoomIn()` / `zoomOut()` and the mouse wheel are no longer clamped to `MIN_ZOOM`/`MAX_ZOOM` (kept only within a numerically safe range), so deeply nested recursion levels can be reached by zooming in. Turning it off clamps the current zoom back into the default range. Useful together with `setRecursive(true)`.
+
+### `setDrillOnDoubleClick(enabled: boolean): void`
+
+Turn drill-down on double-click on or off (default on). When off, double-clicking a holon only emits `dblclick:s1` and the rendered system stays — useful for a host that shows the whole hierarchy in recursive mode and edits nested elements in place. When on, double-clicking a holon nested in other holons drills into it with every system in between pushed onto the breadcrumb stack, so `drillUp()` climbs back one level at a time.
 
 ### `fitView(): void`
 
@@ -204,6 +209,27 @@ The renderer manages its own internal breadcrumb stack. Navigation events are em
 | `drillUp`    | `path: VsmSystem[]`                                  | `drillUp()` was called (or canvas was double-clicked at non-root level)   |
 
 `path` is the breadcrumb stack **after** the transition — an empty array means the root is now active.
+
+### Clicks inside holons (`holonPath`)
+
+In recursive mode the S1 units, the S5/S4/S3 bars and the S3\* / S2 markers inside filled holons emit the same events as at the top level (`click:s1`, `click:s5`, `dblclick:s3`, …, and `drillDown`), with one extra field:
+
+```typescript
+holonPath?: { index: number; unit: S1Unit }[]; // HolonPath
+```
+
+It lists the holons from the rendered system down to the system the element belongs to, outermost first; `index` / `id` / `unit` of the event are relative to that system. Top-level events have no `holonPath`.
+
+```typescript
+onEvent(event) {
+  if (event.type === 'click:s5') {
+    const path = event.holonPath ?? [];
+    // the system whose S5 was clicked
+    const system = path.length ? path[path.length - 1].unit.children! : rootSystem;
+    openPanel(system.id, 's5');
+  }
+}
+```
 
 ### Lifecycle events
 

@@ -17,6 +17,8 @@ export type {
   ChannelVisibility,
   VsmEvent,
   VsmRendererOptions,
+  HolonPath,
+  HolonPathStep,
 } from './types';
 
 // Export the main renderer

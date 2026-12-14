@@ -175,14 +175,23 @@ const App: React.FC = () => {
     id: string;
     name?: string;
     index?: number;
+    /** Holon names from the shown system down to the element (nested clicks). */
+    holons?: string[];
   } | null>(null);
 
   const currentSystem = navStack[navStack.length - 1];
   const hasParent = navStack.length > 1;
-  const metasystem = currentSystem.metasystem;
 
   const handleVsmEvent = useCallback(
     (event: VsmEvent) => {
+      // In recursive mode elements inside holons are clickable too: holonPath
+      // tells which (nested) system the element belongs to.
+      const holonPath = 'holonPath' in event ? event.holonPath : undefined;
+      const system = holonPath?.length
+        ? holonPath[holonPath.length - 1].unit.children!
+        : currentSystem;
+      const metasystem = system.metasystem;
+      const holons = holonPath?.length ? holonPath.map((s) => s.unit.name) : undefined;
       switch (event.type) {
         case 'ready':
           // Ready event - no action needed for demo
@@ -192,6 +201,7 @@ const App: React.FC = () => {
             type: 's5',
             id: metasystem.s5.id,
             name: metasystem.s5.name,
+            holons,
           });
           break;
         case 'click:s4':
@@ -199,6 +209,7 @@ const App: React.FC = () => {
             type: 's4',
             id: metasystem.s4.id,
             name: metasystem.s4.name,
+            holons,
           });
           break;
         case 'click:s3':
@@ -206,6 +217,7 @@ const App: React.FC = () => {
             type: 's3',
             id: metasystem.s3.id,
             name: metasystem.s3.name,
+            holons,
           });
           break;
         case 'click:s3star':
@@ -213,6 +225,7 @@ const App: React.FC = () => {
             type: 's3star',
             id: metasystem.s3star.id,
             name: metasystem.s3star.name,
+            holons,
           });
           break;
         case 'click:s2':
@@ -220,6 +233,7 @@ const App: React.FC = () => {
             type: 's2',
             id: metasystem.s2.id,
             name: metasystem.s2.name,
+            holons,
           });
           break;
         case 'select':
@@ -237,6 +251,7 @@ const App: React.FC = () => {
             id: event.unit.id,
             name: event.unit.name,
             index: event.index,
+            holons,
           });
           break;
         case 'click:env':
@@ -254,8 +269,10 @@ const App: React.FC = () => {
           }));
           break;
         case 'drillDown':
+          // event.path holds every level above the new one — several when a
+          // holon nested in other holons was double-clicked (recursive mode)
           if (event.unit.children) {
-            setNavStack([...navStack, event.unit.children]);
+            setNavStack([...event.path, event.unit.children]);
           }
           break;
         case 'drillUp':
@@ -265,7 +282,7 @@ const App: React.FC = () => {
           break;
       }
     },
-    [currentSystem, navStack, hasParent, metasystem]
+    [currentSystem, navStack, hasParent]
   );
 
   // Keep the ref pointing at the latest handler so the renderer never needs
@@ -439,6 +456,12 @@ const App: React.FC = () => {
         <p>
           <small>
             ID: {selectedElement.id}
+            {selectedElement.holons && (
+              <>
+                <br />
+                In holon: {selectedElement.holons.join(' ▸ ')}
+              </>
+            )}
             {selectedElement.name && (
               <>
                 <br />
@@ -448,6 +471,7 @@ const App: React.FC = () => {
           </small>
         </p>
         {selectedElement.type === 's1' &&
+          !selectedElement.holons &&
           selectedElement.index !== undefined &&
           renderS1DrillDown(selectedElement.index)}
       </>
@@ -527,7 +551,9 @@ const App: React.FC = () => {
               <p className="hint">
                 {recursionDepth} of {DEMO_RECURSION_DEPTH} nested levels render at once inside each
                 holon (<code>setRecursionDepth()</code>). Infinite zoom is on — scroll or use + to
-                zoom into nested S1 levels; double-click a unit to drill in.
+                zoom into nested S1 levels. Click any unit, bar or ▽/△ marker inside a holon to
+                select it (the event carries <code>holonPath</code>); double-click a unit to drill
+                in.
               </p>
             )}
           </div>

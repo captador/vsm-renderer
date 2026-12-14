@@ -24,6 +24,8 @@ import {
   createMetaWindow,
   buildHolon,
   updateHolonDetail,
+  withHolonStep,
+  groupTransform,
   type HolonView,
 } from '../src/renderers/RecursionRenderer';
 import { renderEnvironmentLayer } from '../src/renderers/EnvironmentRenderer';
@@ -67,6 +69,7 @@ import {
   rowY,
   layoutUnits,
   layoutUnit,
+  placeHolonPath,
   plainGlyph,
   applySimilarity,
   composeSimilarity,
@@ -132,6 +135,11 @@ const registry = vi.hoisted(() => ({
   rects: [] as Array<Record<string, unknown>>,
   circles: [] as Array<Record<string, unknown>>,
   lines: [] as number[][],
+  /** Every Line with its options and handlers (markers are clickable lines). */
+  lineShapes: [] as Array<{
+    opts: Record<string, unknown>;
+    fire: (event: string, arg?: object) => void;
+  }>,
   paths: [] as string[],
 }));
 
@@ -154,6 +162,7 @@ vi.mock('konva', () => {
     add = vi.fn();
     visible = vi.fn();
     destroyChildren = vi.fn();
+    destroy = vi.fn();
     opts?: Record<string, unknown>;
 
     on = vi.fn((event: string, cb: Function) => {
@@ -182,6 +191,7 @@ vi.mock('konva', () => {
   }
   class Rect {
     fill = vi.fn();
+    destroy = vi.fn();
     constructor(opts?: object) {
       registry.shapes++;
       registry.rects.push((opts ?? {}) as Record<string, unknown>);
@@ -189,21 +199,37 @@ vi.mock('konva', () => {
   }
   class Circle {
     fill = vi.fn();
+    destroy = vi.fn();
     constructor(opts?: object) {
       registry.shapes++;
       registry.circles.push((opts ?? {}) as Record<string, unknown>);
     }
   }
   class Ellipse {
+    destroy = vi.fn();
     constructor(_opts?: object) {
       registry.shapes++;
     }
   }
   class Line {
     fill = vi.fn();
+    destroy = vi.fn();
+    handlers = new Map<string, Array<(arg?: object) => void>>();
+    on = vi.fn((event: string, cb: (arg?: object) => void) => {
+      for (const e of event.split(' ')) {
+        this.handlers.set(e, [...(this.handlers.get(e) || []), cb]);
+      }
+    });
+    fire(event: string, arg?: object) {
+      (this.handlers.get(event) || []).forEach((cb) => cb(arg));
+    }
     constructor(opts?: { points?: number[] }) {
       registry.shapes++;
       registry.lines.push(opts?.points ?? []);
+      registry.lineShapes.push({
+        opts: (opts ?? {}) as Record<string, unknown>,
+        fire: (event, arg) => this.fire(event, arg),
+      });
     }
   }
   class Text {
@@ -297,6 +323,7 @@ function makeRenderer(
     recursive?: boolean;
     recursionDepth?: number;
     infiniteZoom?: boolean;
+    drillOnDoubleClick?: boolean;
   } = {}
 ): VsmRenderer {
   return new VsmRenderer({
@@ -306,6 +333,7 @@ function makeRenderer(
     recursive: overrides.recursive,
     recursionDepth: overrides.recursionDepth,
     infiniteZoom: overrides.infiniteZoom,
+    drillOnDoubleClick: overrides.drillOnDoubleClick,
   });
 }
 
@@ -324,6 +352,7 @@ beforeEach(() => {
   registry.rects.length = 0;
   registry.circles.length = 0;
   registry.lines.length = 0;
+  registry.lineShapes.length = 0;
   registry.paths.length = 0;
   Object.keys(mockStageHandlers).forEach((k) => delete mockStageHandlers[k]);
   vi.clearAllMocks();
@@ -780,11 +809,18 @@ describe('enclosingCircle()', () => {
 // ============================================================================
 
 /** An empty view for a filled glyph, like renderUnitsLayer creates it. */
-function makeView(g: UnitGlyph, world = IDENTITY): HolonView {
+function makeView(
+  g: UnitGlyph,
+  world = IDENTITY,
+  emit: (e: VsmEvent) => void = vi.fn(),
+  step = { index: 0, unit: makeUnit('holon') }
+): HolonView {
   const parent = { add: vi.fn() } as unknown as Konva.Container;
   return {
     glyph: g,
     world,
+    step,
+    emit,
     ops: createOpsWindow(parent, g.fill!),
     meta: createMetaWindow(parent, g.fill!),
     built: false,
@@ -809,8 +845,9 @@ describe('holon windows: createOpsWindow() / createMetaWindow() / buildHolon()',
       scaleX: g.fill!.ops.scale,
       offsetX: g.fill!.ops.offsetX,
       offsetY: g.fill!.ops.offsetY,
-      listening: false,
     });
+    // interactive: the child units inside receive clicks
+    expect(win!.opts?.listening).not.toBe(false);
     expect(typeof win!.opts?.clipFunc).toBe('function');
     expect(registry.shapes).toBe(0); // empty until built
   });
@@ -828,8 +865,9 @@ describe('holon windows: createOpsWindow() / createMetaWindow() / buildHolon()',
       clipY: S5.y,
       clipWidth: S5.width,
       clipHeight: S3.y + S3.height - S5.y,
-      listening: false,
     });
+    // interactive: the child S5/S4/S3 bars inside receive clicks
+    expect(win!.opts?.listening).not.toBe(false);
   });
 
   it('eager build draws the whole subtree; lazy build only one level and registers child views', () => {
@@ -1387,5 +1425,271 @@ describe('infinite zoom', () => {
     renderer.setInfiniteZoom(true);
     renderer.setInfiniteZoom(false);
     expect(onEvent).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================================
+// Clicks inside filled holons — every level is interactive (holonPath)
+// ============================================================================
+
+describe('clicks inside filled holons (holonPath)', () => {
+  const opts = { channels: ALL_CHANNELS, colors: COLORS };
+  /** `unit-0` groups in creation order: top level first, then deeper levels as built. */
+  const unitGroups = () => registry.groups.filter((gr) => gr.opts?.name === 'unit-0');
+  const META = ['s5', 's4', 's3'] as const;
+
+  it('withHolonStep() prepends the holon to the event path', () => {
+    const a = { index: 1, unit: makeUnit('a') };
+    const b = { index: 0, unit: makeUnit('b') };
+    const unit = makeUnit('x');
+    expect(withHolonStep({ type: 'click:s1', index: 2, unit }, b)).toEqual({
+      type: 'click:s1',
+      index: 2,
+      unit,
+      holonPath: [b],
+    });
+    expect(withHolonStep(withHolonStep({ type: 'click:s5', id: 's5' }, b), a)).toEqual({
+      type: 'click:s5',
+      id: 's5',
+      holonPath: [a, b],
+    });
+  });
+
+  it('placeHolonPath() follows filled holons and composes their op windows', () => {
+    const glyphs = layoutUnits(makeChain(3), 3);
+    const placed = placeHolonPath(glyphs, [0, 0])!;
+    expect(placed.length).toBe(2);
+    expect(placed[0].glyph).toBe(glyphs[0]);
+    expect(placed[0].world).toEqual(IDENTITY);
+    expect(placed[1].glyph).toBe(glyphs[0].fill!.units[0]);
+    expect(placed[1].world).toEqual(composeSimilarity(IDENTITY, glyphs[0].fill!.ops));
+    expect(placeHolonPath(glyphs, [])).toEqual([]);
+    // not drawn as nested holons: beyond the depth, a plain unit, no such unit
+    expect(placeHolonPath(layoutUnits(makeChain(3), 1), [0, 0])).toBeNull();
+    expect(placeHolonPath(layoutUnits(makeChain(0), 3), [0])).toBeNull();
+    expect(placeHolonPath(glyphs, [1])).toBeNull();
+  });
+
+  it('a unit at any depth emits click:s1 with the path of holons down to it, and stops the click there', () => {
+    const emit = vi.fn();
+    const system = makeChain(3);
+    const [g] = layoutUnits(system, 3);
+    const top = { index: 0, unit: system.s1[0] };
+    buildHolon(makeView(g, IDENTITY, emit, top), opts, false); // eager: the whole subtree
+    const u1 = system.s1[0].children!.s1[0];
+    const u2 = u1.children!.s1[0];
+    const u3 = u2.children!.s1[0];
+    const [l1, l2, l3] = unitGroups();
+
+    const evt = { cancelBubble: false };
+    l3.fire('click', evt);
+    // the holon units around it must not report the click as their own
+    expect(evt.cancelBubble).toBe(true);
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenLastCalledWith({
+      type: 'click:s1',
+      index: 0,
+      unit: u3,
+      holonPath: [top, { index: 0, unit: u1 }, { index: 0, unit: u2 }],
+    });
+
+    l1.fire('click', { cancelBubble: false });
+    expect(emit).toHaveBeenLastCalledWith({
+      type: 'click:s1',
+      index: 0,
+      unit: u1,
+      holonPath: [top],
+    });
+    l2.fire('dblclick', { cancelBubble: false });
+    expect(emit).toHaveBeenCalledWith({
+      type: 'dblclick:s1',
+      index: 0,
+      unit: u2,
+      holonPath: [top, { index: 0, unit: u1 }],
+    });
+  });
+
+  it('lazily built levels compose the same path', () => {
+    const emit = vi.fn();
+    const system = makeChain(3);
+    const [g] = layoutUnits(system, 3);
+    const view = makeView(g, IDENTITY, emit, { index: 0, unit: system.s1[0] });
+    buildHolon(view, opts, true);
+    buildHolon(view.children[0], opts, true); // as updateHolonDetail does on zoom-in
+    const [, l2] = unitGroups();
+    l2.fire('click', { cancelBubble: false });
+    const e = emit.mock.calls.at(-1)![0] as Extract<VsmEvent, { type: 'click:s1' }>;
+    expect(e.unit.id).toBe('u-1');
+    expect(e.holonPath!.map((s) => s.unit.id)).toEqual(['u-3', 'u-2']);
+  });
+
+  it('the child S5 / S4 / S3 bars in the frame emit the child ids with the path', () => {
+    const emit = vi.fn();
+    const system = makeChain(1);
+    const [g] = layoutUnits(system, 1);
+    const top = { index: 0, unit: system.s1[0] };
+    buildHolon(makeView(g, IDENTITY, emit, top), opts, false);
+    const child = system.s1[0].children!;
+    for (const key of META) {
+      const bar = registry.groups.find((gr) => gr.opts?.name === `meta-${key}`)!;
+      const evt = { cancelBubble: false };
+      bar.fire('click', evt);
+      expect(evt.cancelBubble).toBe(true);
+      expect(emit).toHaveBeenLastCalledWith({
+        type: `click:${key}`,
+        id: child.metasystem[key].id,
+        holonPath: [top],
+      });
+      bar.fire('dblclick', { cancelBubble: false });
+      expect(emit).toHaveBeenLastCalledWith({
+        type: `dblclick:${key}`,
+        id: child.metasystem[key].id,
+        holonPath: [top],
+      });
+    }
+  });
+
+  it('the S3* ▽ / S2 △ markers of a filled holon address the child S3* / S2', () => {
+    const onEvent = vi.fn();
+    const system = makeChain(2);
+    makeRenderer({ system, recursive: true, onEvent });
+    const child = system.s1[0].children!;
+    for (const key of ['s3star', 's2'] as const) {
+      // first one created is the top-level holon's marker
+      const marker = registry.lineShapes.find((l) => l.opts.name === `holon-${key}-0`)!;
+      const evt = { cancelBubble: false };
+      marker.fire('click', evt);
+      expect(evt.cancelBubble).toBe(true); // not a click on the holon unit
+      expect(onEvent).toHaveBeenLastCalledWith({
+        type: `click:${key}`,
+        id: child.metasystem[key].id,
+        holonPath: [{ index: 0, unit: system.s1[0] }],
+      });
+    }
+  });
+
+  it('top-level events stay as before: no holonPath', () => {
+    const onEvent = vi.fn();
+    const system = makeChain(2);
+    makeRenderer({ system, recursive: true, onEvent });
+    unitGroups()[0].fire('click', { cancelBubble: false });
+    registry.groups.find((gr) => gr.opts?.name === 'meta-s5')!.fire('click', {});
+    expect(onEvent).toHaveBeenCalledWith({ type: 'click:s1', index: 0, unit: system.s1[0] });
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'click:s5', id: system.metasystem.s5.id });
+  });
+
+  it('a nested unit is highlighted in its window coordinates, with a constant-width outline', () => {
+    const system = makeChain(2);
+    makeRenderer({ system, recursive: true });
+    const [, l1] = unitGroups();
+    expect(l1).toBeDefined(); // level 1 is built at the default view
+    registry.circles.length = 0;
+    const before = registry.groups.length;
+    l1.fire('click', { cancelBubble: false });
+
+    const [g] = layoutUnits(system, DEFAULT_RECURSION_DEPTH);
+    const child = g.fill!.units[0];
+    const selGroup = registry.groups.slice(before)[0];
+    expect(selGroup.opts).toMatchObject({
+      ...groupTransform(composeSimilarity(IDENTITY, g.fill!.ops)),
+      listening: false,
+    });
+    expect(registry.circles.find((c) => Array.isArray(c.dash))).toMatchObject({
+      x: child.op.x,
+      y: child.op.y,
+      radius: child.op.r + 3,
+      strokeScaleEnabled: false,
+    });
+  });
+
+  it('a nested S5 bar is highlighted in the frame window, a marker next to its holon', () => {
+    const system = makeChain(2);
+    makeRenderer({ system, recursive: true });
+    const [g] = layoutUnits(system, DEFAULT_RECURSION_DEPTH);
+
+    const nestedS5 = registry.groups.filter((gr) => gr.opts?.name === 'meta-s5')[1];
+    registry.rects.length = 0;
+    let before = registry.groups.length;
+    nestedS5.fire('click', { cancelBubble: false });
+    expect(registry.groups.slice(before)[0].opts).toMatchObject(
+      groupTransform(composeSimilarity(IDENTITY, g.fill!.meta))
+    );
+    expect(registry.rects.find((r) => Array.isArray(r.dash))).toMatchObject({
+      x: S5.x - 3,
+      y: S5.y - 3,
+      width: S5.width + 6,
+      height: S5.height + 6,
+    });
+
+    // the top holon's S3* marker: outlined where it is drawn, in the top diagram
+    const marker = registry.lineShapes.find((l) => l.opts.name === 'holon-s3star-0')!;
+    before = registry.groups.length;
+    const linesBefore = registry.lineShapes.length;
+    marker.fire('click', { cancelBubble: false });
+    expect(registry.groups.slice(before)[0].opts).toMatchObject(groupTransform(IDENTITY));
+    const outline = registry.lineShapes.slice(linesBefore).find((l) => Array.isArray(l.opts.dash));
+    expect(outline!.opts).toMatchObject({
+      points: g.s3star!.flatMap((p) => [p.x, p.y]),
+      closed: true,
+      strokeScaleEnabled: false,
+    });
+  });
+
+  it('hover inside a window reaches the real layer through the shim', () => {
+    makeRenderer({ system: makeChain(2), recursive: true });
+    const opsWin = registry.groups.find((gr) => gr.opts?.name === 'holon-ops')! as unknown as {
+      getLayer: () => { batchDraw: () => void };
+    };
+    const batchDraw = vi.fn();
+    opsWin.getLayer = () => ({ batchDraw });
+    const [, l1] = unitGroups();
+    expect(() => {
+      l1.fire('mouseenter');
+      l1.fire('mouseleave');
+    }).not.toThrow();
+    expect(batchDraw).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('drillOnDoubleClick', () => {
+  const unitGroups = () => registry.groups.filter((gr) => gr.opts?.name === 'unit-0');
+
+  it('false: double-clicking a holon emits dblclick:s1 and stays on the system', () => {
+    const onEvent = vi.fn();
+    const system = makeChain(2);
+    const renderer = makeRenderer({ system, onEvent, drillOnDoubleClick: false });
+    onEvent.mockClear();
+    const groupsBefore = registry.groups.length;
+    unitGroups()[0].fire('dblclick', { cancelBubble: false });
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'dblclick:s1', index: 0 })
+    );
+    expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'drillDown' }));
+    expect(registry.groups.length).toBe(groupsBefore); // no re-render into the child
+
+    renderer.setDrillOnDoubleClick(true);
+    unitGroups()[0].fire('dblclick', { cancelBubble: false });
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'drillDown', index: 0 }));
+  });
+
+  it('drilling into a nested holon pushes every level, so drillUp climbs back one by one', () => {
+    const onEvent = vi.fn();
+    const system = makeChain(3);
+    const renderer = makeRenderer({ system, onEvent, recursive: true });
+    const [, l1] = unitGroups(); // u-2: a holon nested in u-3
+    onEvent.mockClear();
+    l1.fire('dblclick', { cancelBubble: false });
+    const drill = onEvent.mock.calls
+      .map((c) => c[0] as VsmEvent)
+      .find((e): e is Extract<VsmEvent, { type: 'drillDown' }> => e.type === 'drillDown')!;
+    expect(drill).toMatchObject({
+      index: 0,
+      unit: system.s1[0].children!.s1[0],
+      holonPath: [{ index: 0, unit: system.s1[0] }],
+    });
+    expect(drill.path).toEqual([system, system.s1[0].children]);
+
+    renderer.drillUp();
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'drillUp', path: [system] });
   });
 });

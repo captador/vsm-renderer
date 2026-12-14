@@ -8,7 +8,14 @@
  */
 
 import Konva from 'konva';
-import { VsmSystem, VsmEvent, ChannelId, ChannelVisibility, VsmRendererOptions } from './types';
+import {
+  VsmSystem,
+  VsmEvent,
+  ChannelId,
+  ChannelVisibility,
+  VsmRendererOptions,
+  HolonPath,
+} from './types';
 import { COLORS, getColors, type Palette, type RendererTheme } from './utils/palette';
 import {
   CANVAS_WIDTH,
@@ -28,7 +35,11 @@ import {
   ENV_X,
   SPINE_X,
   layoutUnits,
+  placeHolonPath,
+  composeSimilarity,
   IDENTITY,
+  type Pt,
+  type Similarity,
   type UnitGlyph,
   type Viewport,
 } from './layout';
@@ -36,7 +47,7 @@ import { renderEnvironmentLayer } from './renderers/EnvironmentRenderer';
 import { renderChannelLayer } from './renderers/ChannelRenderer';
 import { renderMetasystemLayer } from './renderers/MetasystemRenderer';
 import { renderUnitsLayer } from './renderers/UnitsRenderer';
-import { updateHolonDetail, type HolonView } from './renderers/RecursionRenderer';
+import { updateHolonDetail, groupTransform, type HolonView } from './renderers/RecursionRenderer';
 import { renderTopLayer } from './renderers/TopLayerRenderer';
 
 // ============================================================================
@@ -99,6 +110,8 @@ export class VsmRenderer {
   private infiniteZoom: boolean;
   /** True when infiniteZoom was switched on automatically by recursive mode. */
   private infiniteZoomAuto: boolean;
+  /** Whether double-clicking a holon drills into it. */
+  private drillOnDoubleClick: boolean;
 
   /**
    * Geometry of the current S1 units (plain or filled-holon glyphs), from the
@@ -117,7 +130,7 @@ export class VsmRenderer {
 
   // Selection
   private selectionLayer!: Konva.Layer;
-  private selectionItems: Konva.Shape[] = [];
+  private selectionItems: Array<Konva.Shape | Konva.Group> = [];
 
   // Controls overlay
   private controlsEl: HTMLElement | null = null;
@@ -173,6 +186,7 @@ export class VsmRenderer {
     // it enables infiniteZoom unless the option was given explicitly.
     this.infiniteZoom = options.infiniteZoom ?? this.recursive;
     this.infiniteZoomAuto = options.infiniteZoom === undefined && this.recursive;
+    this.drillOnDoubleClick = options.drillOnDoubleClick ?? true;
 
     // Create stage
     this.createStage(options.container);
@@ -431,6 +445,17 @@ export class VsmRenderer {
       this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom));
     }
     this.updateTransform();
+  }
+
+  /**
+   * Turn drill-down on double-click on or off. When off, double-clicking a
+   * holon only emits `dblclick:s1` — the rendered system stays, which suits
+   * a host that shows the whole hierarchy in recursive mode. Default `true`.
+   *
+   * @param enabled - `true` to drill into a holon on double-click.
+   */
+  setDrillOnDoubleClick(enabled: boolean): void {
+    this.drillOnDoubleClick = enabled;
   }
 
   /**
@@ -706,7 +731,11 @@ export class VsmRenderer {
    */
   private emitEvent(event: VsmEvent): void {
     if (event.type === 'drillDown') {
-      this._path.push(this.system);
+      if (!this.drillOnDoubleClick) return;
+      // A holon nested in other holons (recursive mode): every system on the
+      // way down becomes a breadcrumb, so drillUp() climbs back level by level
+      const between = (event.holonPath ?? []).map((s) => s.unit.children!);
+      this._path.push(this.system, ...between);
       const enriched: VsmEvent = { ...event, path: [...this._path] };
       this.setSystem(event.unit.children!);
       if (this.onEvent) this.onEvent(enriched);
@@ -728,52 +757,135 @@ export class VsmRenderer {
     if (this.selectionLayer) this.selectionLayer.batchDraw();
   }
 
-  private applySelection(shapes: Konva.Shape[]): void {
+  private applySelection(items: Array<Konva.Shape | Konva.Group>): void {
     this.clearSelection();
-    shapes.forEach((s) => this.selectionLayer.add(s));
-    this.selectionItems = shapes;
+    items.forEach((s) => this.selectionLayer.add(s));
+    this.selectionItems = items;
     this.selectionLayer.batchDraw();
   }
 
-  private updateSelection(event: VsmEvent): void {
-    const DASH = [6, 4];
-    const STROKE = this.colors.navy;
-    const SW = 2;
+  /**
+   * Factories for the dashed highlight outlines. `extra` is merged into every
+   * shape (nested highlights keep a constant screen stroke width).
+   */
+  private selectionShapes(extra: Record<string, unknown> = {}) {
+    const style = {
+      stroke: this.colors.navy,
+      strokeWidth: 2,
+      dash: [6, 4],
+      listening: false,
+      ...extra,
+    };
     const P = 3; // padding around the shape
 
-    const selRect = (x: number, y: number, w: number, h: number, cr = 7) =>
+    const rect = (x: number, y: number, w: number, h: number, cr = 7) =>
       new Konva.Rect({
         x: x - P,
         y: y - P,
         width: w + P * 2,
         height: h + P * 2,
         cornerRadius: cr + P,
-        stroke: STROKE,
-        strokeWidth: SW,
-        dash: DASH,
-        listening: false,
+        ...style,
       });
 
-    const selCircle = (x: number, y: number, r: number) =>
-      new Konva.Circle({
-        x,
-        y,
-        radius: r + P,
-        stroke: STROKE,
-        strokeWidth: SW,
-        dash: DASH,
-        listening: false,
-      });
+    const circle = (x: number, y: number, r: number) =>
+      new Konva.Circle({ x, y, radius: r + P, ...style });
 
-    const selPoly = (points: number[]) =>
-      new Konva.Line({
-        points,
-        closed: true,
-        stroke: STROKE,
-        strokeWidth: SW,
-        dash: DASH,
-        listening: false,
-      });
+    const poly = (points: number[]) => new Konva.Line({ points, closed: true, ...style });
+
+    /** Outline exactly what was drawn: plain unit or filled holon glyph. */
+    const unit = (g: UnitGlyph) => {
+      const m = g.mgmt;
+      return [
+        circle(g.op.x, g.op.y, g.op.r),
+        new Konva.Rect({
+          x: m.x,
+          y: m.y,
+          width: m.w + P * 2,
+          height: m.h + P * 2,
+          offsetX: m.w / 2 + P,
+          offsetY: m.h / 2 + P,
+          rotation: m.rotation,
+          cornerRadius: (g.fill ? 6 : 7) + P,
+          ...style,
+        }),
+      ];
+    };
+
+    return { rect, circle, poly, unit };
+  }
+
+  /**
+   * Highlight an element inside a filled holon: the same outlines as at the
+   * top level, drawn in the holon window's coordinates (a group carrying the
+   * composed window transform).
+   */
+  private updateNestedSelection(event: VsmEvent, holonPath: HolonPath): void {
+    const placed = placeHolonPath(
+      this.unitGlyphs,
+      holonPath.map((s) => s.index)
+    );
+    const holon = placed?.[placed.length - 1];
+    if (!holon) {
+      // The path is not drawn as nested holons (stale event) — nothing to outline
+      this.clearSelection();
+      return;
+    }
+    const { glyph, world } = holon;
+    const sel = this.selectionShapes({ strokeScaleEnabled: false });
+    const flat = (pts: Pt[] | undefined) => (pts ?? []).flatMap((p) => [p.x, p.y]);
+    const bars = { 'click:s5': S5, 'click:s4': S4, 'click:s3': S3 } as const;
+
+    let at: Similarity;
+    let shapes: Konva.Shape[];
+    switch (event.type) {
+      case 'click:s1': {
+        // child S1 units live in the op window
+        const g = glyph.fill.units[event.index];
+        if (!g) return;
+        at = composeSimilarity(world, glyph.fill.ops);
+        shapes = sel.unit(g);
+        break;
+      }
+      case 'click:s5':
+      case 'click:s4':
+      case 'click:s3': {
+        // child S5/S4/S3 bars live in the frame window
+        const b = bars[event.type];
+        at = composeSimilarity(world, glyph.fill.meta);
+        shapes = [sel.rect(b.x, b.y, b.width, b.height)];
+        break;
+      }
+      case 'click:s3star':
+        // the markers are drawn next to the holon, in its diagram
+        at = world;
+        shapes = [sel.poly(flat(glyph.s3star))];
+        break;
+      case 'click:s2':
+        at = world;
+        shapes = [sel.poly(flat(glyph.s2))];
+        break;
+      default:
+        // double-clicks keep the selection of the preceding click
+        return;
+    }
+    const group = new Konva.Group({ ...groupTransform(at), listening: false });
+    shapes.forEach((s) => group.add(s));
+    this.applySelection([group]);
+  }
+
+  private updateSelection(event: VsmEvent): void {
+    const holonPath = 'holonPath' in event ? event.holonPath : undefined;
+    if (holonPath && holonPath.length > 0) {
+      this.updateNestedSelection(event, holonPath);
+      return;
+    }
+
+    const P = 3; // padding around the shape (env blobs below)
+    const STROKE = this.colors.navy;
+    const SW = 2;
+    const DASH = [6, 4];
+    const { rect: selRect, poly: selPoly, unit: selUnit } = this.selectionShapes();
 
     switch (event.type) {
       case 'click:s5':
@@ -804,24 +916,7 @@ export class VsmRenderer {
         // Outline exactly what was drawn: plain unit or filled holon glyph
         const g = this.unitGlyphs[event.index];
         if (!g) break;
-        const m = g.mgmt;
-        this.applySelection([
-          selCircle(g.op.x, g.op.y, g.op.r),
-          new Konva.Rect({
-            x: m.x,
-            y: m.y,
-            width: m.w + P * 2,
-            height: m.h + P * 2,
-            offsetX: m.w / 2 + P,
-            offsetY: m.h / 2 + P,
-            rotation: m.rotation,
-            cornerRadius: (g.fill ? 6 : 7) + P,
-            stroke: STROKE,
-            strokeWidth: SW,
-            dash: DASH,
-            listening: false,
-          }),
-        ]);
+        this.applySelection(selUnit(g));
         break;
       }
       case 'click:env': {
