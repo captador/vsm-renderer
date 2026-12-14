@@ -95,10 +95,13 @@ export const MIN_ZOOM = 0.1;
 
 /**
  * Default number of recursion levels rendered inside each holon when
- * `recursive` mode is on. `10` covers deep VSM hierarchies; `Infinity`
- * renders the whole tree.
+ * `recursive` mode is on: the whole tree. The cost follows what is on
+ * screen, not the tree size — holon interiors are laid out and drawn only
+ * once they are large enough and near the viewport — and a system that
+ * contains itself is not expanded again, so no cap is needed. Set a number
+ * to show fewer levels.
  */
-export const DEFAULT_RECURSION_DEPTH = 10;
+export const DEFAULT_RECURSION_DEPTH = Infinity;
 
 /**
  * Vertical padding (child-canonical px) around the S5/S4/S3 bars inside the

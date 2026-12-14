@@ -680,6 +680,74 @@ describe('layoutUnits() — S3* / S2 markers in the circle–frame gap', () => {
   });
 });
 
+describe('layoutUnits() — lazy layout and cycle guard', () => {
+  /**
+   * `b` units per level, all units of a level pointing at the same child
+   * system — expanded eagerly this is b^d glyphs (4^10 ≈ 1M at depth 10).
+   * `reads` records which systems' S1 lists were looked at.
+   */
+  function sharedTree(b: number, d: number, reads: Set<string>): VsmSystem {
+    const watch = (sys: VsmSystem) =>
+      new Proxy(sys, {
+        get(target, key, receiver) {
+          if (key === 's1') reads.add(target.id);
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    let sys = watch(makeSystem('L0', [makeUnit('leaf')]));
+    for (let k = 1; k <= d; k++) {
+      const child = sys;
+      sys = watch(
+        makeSystem(
+          `L${k}`,
+          Array.from({ length: b }, (_, i) => makeUnit(`L${k}-${i}`, child))
+        )
+      );
+    }
+    return sys;
+  }
+
+  it('lays out one level ahead only, however large the tree', () => {
+    const reads = new Set<string>();
+    const glyphs = layoutUnits(sharedTree(4, 10, reads), Infinity); // L10 on top
+    expect(glyphs).toHaveLength(4);
+    // the top level, its holons' units (for their shapes) and their outlines
+    expect([...reads].sort()).toEqual(['L10', 'L8', 'L9']);
+
+    // reading a holon's units lays out exactly one more level
+    const units = glyphs[0].fill!.units;
+    expect(units).toHaveLength(4);
+    expect(units[0].fill).toBeDefined();
+    expect(reads.has('L7')).toBe(true);
+    expect(reads.has('L6')).toBe(false);
+    expect(glyphs[0].fill!.units).toBe(units); // computed once, then kept
+  });
+
+  it('a renderer draws such a tree at the default depth without expanding it', () => {
+    expect(DEFAULT_RECURSION_DEPTH).toBe(Infinity);
+    makeRenderer({ system: sharedTree(4, 10, new Set()), recursive: true });
+    const opCircles = registry.circles.filter((c) => String(c.name ?? '').startsWith('s1-op'));
+    expect(opCircles.length).toBeGreaterThan(4); // the top units and some interiors…
+    expect(opCircles.length).toBeLessThan(300); // …not a million
+  });
+
+  it('does not expand a system that contains itself (cycle guard)', () => {
+    const self = makeSystem('self', []);
+    self.s1.push(makeUnit('loop', self));
+    expect(layoutUnits(self, Infinity)[0].fill).toBeUndefined(); // plain, drawn with [+]
+
+    // A → B → A: A's unit holds B; inside it, B's unit pointing back at A stays plain
+    const a = makeSystem('A', []);
+    const b = makeSystem('B', [makeUnit('to-a', a)]);
+    a.s1.push(makeUnit('to-b', b));
+    const [ga] = layoutUnits(a, Infinity);
+    expect(ga.fill!.child).toBe(b);
+    expect(ga.fill!.units[0].fill).toBeUndefined();
+
+    expect(() => makeRenderer({ system: a, recursive: true })).not.toThrow();
+  });
+});
+
 describe('enclosingCircle()', () => {
   it('returns the diameter circle for two points and the circumcircle for a triangle', () => {
     const two = enclosingCircle([
@@ -1153,8 +1221,8 @@ describe('VsmRenderer recursive mode API', () => {
     ).not.toThrow();
   });
 
-  it('DEFAULT_RECURSION_DEPTH is 10 (at least 10 levels by default)', () => {
-    expect(DEFAULT_RECURSION_DEPTH).toBe(10);
+  it('DEFAULT_RECURSION_DEPTH is Infinity (the whole tree; cost follows what is visible)', () => {
+    expect(DEFAULT_RECURSION_DEPTH).toBe(Infinity);
   });
 
   it('setRecursive(true) re-renders and emits no event', () => {

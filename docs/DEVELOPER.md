@@ -51,7 +51,7 @@ All options are passed as a single object to `new VsmRenderer(options)`.
 | `theme`          | `'light' \| 'dark'`          | no       | `'light'`       | Diagram color theme; change at runtime with `setTheme()`                                                  |
 | `autoResize`     | `boolean`                    | no       | `false`         | Observe the container with a `ResizeObserver` and auto-call `resize()`                                    |
 | `recursive`      | `boolean`                    | no       | `false`         | Show all recursion levels at once inside every holon; change with `setRecursive()`                        |
-| `recursionDepth` | `number`                     | no       | `10`            | How many recursion levels are rendered inside each holon when `recursive` is on (`Infinity` = whole tree) |
+| `recursionDepth` | `number`                     | no       | `Infinity`      | How many recursion levels are rendered inside each holon when `recursive` is on (default: the whole tree) |
 | `infiniteZoom`   | `boolean`                    | no       | `false`         | Unbounded zoom (no `MIN_ZOOM`/`MAX_ZOOM` clamp); change with `setInfiniteZoom()`                          |
 
 The container element will have `position: relative` set on it and will receive three injected children: the Konva `div.konvajs-content` wrapper, the controls overlay `div` (top-right), and the system label overlay `div` (top-left).
@@ -127,7 +127,7 @@ renderer.setRecursive(false); // back to drill-down-only
 
 ### `setRecursionDepth(depth: number): void`
 
-Set how many recursion levels are rendered inside each holon in recursive mode. Default `10`; pass `Infinity` to render the whole tree however deep it goes. Re-renders the diagram.
+Set how many recursion levels are rendered inside each holon in recursive mode. Default `Infinity` — the whole tree: holon interiors are laid out and drawn only as they become visible (see level of detail above), shared sub-systems are not expanded up front, and a system that contains itself is not expanded again, so no cap is needed. Pass a number to show fewer levels. Re-renders the diagram.
 
 ### `setInfiniteZoom(infinite: boolean): void`
 
@@ -388,7 +388,7 @@ Key values driving the coordinate system:
 | `MIN_ZOOM`                | `0.1`                                    | Minimum zoom factor                                                 |
 | `MAX_INF_ZOOM`            | `1e9`                                    | Upper zoom bound when `infiniteZoom` is on                          |
 | `MIN_INF_ZOOM`            | `1e-9`                                   | Lower zoom bound when `infiniteZoom` is on                          |
-| `DEFAULT_RECURSION_DEPTH` | `10`                                     | Default recursion levels rendered in `recursive` mode               |
+| `DEFAULT_RECURSION_DEPTH` | `Infinity`                               | Default recursion levels rendered in `recursive` mode (whole tree)  |
 | `MINI_FRAME_PAD`          | `12`                                     | Vertical padding around the S5/S4/S3 bars in a holon's frame        |
 | `MINI_FRAME_PAD_X`        | `12`                                     | Horizontal padding around the S5/S4/S3 bars in a holon's frame      |
 | `HOLON_ROTATION`          | `45`                                     | Holon axis angle (clockwise): frame position and rotation           |

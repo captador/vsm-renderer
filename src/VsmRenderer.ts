@@ -403,9 +403,10 @@ export class VsmRenderer {
 
   /**
    * Set how many recursion levels are rendered inside each holon when
-   * recursive mode is on. Default `10`; pass `Infinity` to render the whole
-   * tree however deep it goes. Re-renders the diagram (only has a visible
-   * effect while recursive mode is on).
+   * recursive mode is on. Default `Infinity` (the whole tree — levels are laid
+   * out and drawn only as they become visible); pass a number to show fewer
+   * levels. Re-renders the diagram (only has a visible effect while recursive
+   * mode is on).
    *
    * @param depth - Number of nested levels to render (>= 1), or `Infinity`.
    */

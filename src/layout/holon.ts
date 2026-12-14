@@ -86,8 +86,11 @@ export interface Similarity {
 /** Interior of a filled holon: the child system mapped into circle and frame. */
 export interface HolonFill {
   child: VsmSystem;
-  /** Glyphs of the child's S1 units, in child-canonical coordinates. */
-  units: UnitGlyph[];
+  /**
+   * Glyphs of the child's S1 units, in child-canonical coordinates. Laid out
+   * lazily on first read (see {@link layoutUnits}).
+   */
+  readonly units: UnitGlyph[];
   /** Child coords → parent coords for the op-circle window (child S1 units). */
   ops: Similarity;
   /** Clip circle of the op window, in child coordinates. */
@@ -283,23 +286,65 @@ export function plainGlyph(y: number): UnitGlyph {
 }
 
 /**
- * Glyphs of all S1 units of `system`, filling holons with their child system
- * down to `depth` levels (0 = plain one-level glyphs). Pure; the child level
- * is laid out by this very function, so every level follows the same rule.
+ * The chain of systems from the root down to the one being laid out — used
+ * to stop at a system that contains itself (a cycle in the data), which
+ * would otherwise recurse forever.
  */
-export function layoutUnits(system: VsmSystem, depth: number): UnitGlyph[] {
-  return system.s1.map((unit, i) => layoutUnit(unit, rowY(i), depth));
+export interface SystemPath {
+  system: VsmSystem;
+  parent?: SystemPath;
 }
 
-/** Glyph of one S1 unit at row centre `y` (see {@link layoutUnits}). */
-export function layoutUnit(unit: S1Unit, y: number, depth: number): UnitGlyph {
+function onPath(system: VsmSystem, path?: SystemPath): boolean {
+  for (let p = path; p; p = p.parent) if (p.system === system) return true;
+  return false;
+}
+
+/** Whether `unit` is drawn as a filled holon (its child system inside). */
+function isFilled(unit: S1Unit, depth: number, path?: SystemPath): boolean {
   const child = unit.children;
-  if (!child || depth < 1 || child.s1.length === 0) return plainGlyph(y);
-  return holonGlyph(y, child, layoutUnits(child, depth - 1));
+  return !!child && depth >= 1 && child.s1.length > 0 && !onPath(child, path);
 }
 
-/** Filled-holon glyph at row centre `y` whose child S1 units have glyphs `units`. */
-function holonGlyph(y: number, child: VsmSystem, units: UnitGlyph[]): UnitGlyph {
+/**
+ * Glyphs of all S1 units of `system`, filling holons with their child system
+ * down to `depth` levels (0 = plain one-level glyphs, `Infinity` = the whole
+ * tree). Pure; the child level is laid out by this very function, so every
+ * level follows the same rule.
+ *
+ * Lazy: a filled holon's child glyphs (`fill.units`) are only laid out when
+ * first read — the renderer reads them for holons it actually draws — so
+ * the cost follows what is on screen, not the size of the tree (shared
+ * sub-systems are not expanded up front either). A system that already
+ * appears on the path from the root is not filled again (cycle guard).
+ *
+ * @param ancestors - Systems above `system` (for the cycle guard).
+ */
+export function layoutUnits(system: VsmSystem, depth: number, ancestors?: SystemPath): UnitGlyph[] {
+  const path: SystemPath = { system, parent: ancestors };
+  return system.s1.map((unit, i) => layoutUnit(unit, rowY(i), depth, path));
+}
+
+/**
+ * Glyph of one S1 unit at row centre `y` (see {@link layoutUnits}).
+ *
+ * @param path - The system this unit belongs to and its ancestors.
+ */
+export function layoutUnit(unit: S1Unit, y: number, depth: number, path?: SystemPath): UnitGlyph {
+  if (!isFilled(unit, depth, path)) return plainGlyph(y);
+  return { ...holonShape(y), fill: holonFill(y, unit.children!, depth, path) };
+}
+
+/**
+ * Outline of a unit's glyph without its interior: all a parent needs to fit
+ * its child units into the op circle (a filled holon has a fixed shape).
+ */
+function glyphShape(unit: S1Unit, y: number, depth: number, path: SystemPath): UnitGlyph {
+  return isFilled(unit, depth, path) ? holonShape(y) : plainGlyph(y);
+}
+
+/** The fixed outline of a filled holon at row centre `y`: circle, frame, markers. */
+function holonShape(y: number): UnitGlyph {
   const op = { x: CIRCLE_X, y, r: HOLON_OPS_R };
   // Frame centre on the circle's vertical rotated by HOLON_ROTATION
   const axis = rotate({ x: 0, y: -HOLON_AXIS_D }, HOLON_ROTATION);
@@ -310,10 +355,20 @@ function holonGlyph(y: number, child: VsmSystem, units: UnitGlyph[]): UnitGlyph 
     h: HOLON_FRAME_H,
     rotation: HOLON_ROTATION,
   };
+  return { op, mgmt, ...holonMarkers(op) };
+}
+
+/** Interior of a filled holon at row centre `y` holding `child`. */
+function holonFill(y: number, child: VsmSystem, depth: number, path?: SystemPath): HolonFill {
+  const childPath: SystemPath = { system: child, parent: path };
+  const op = { x: CIRCLE_X, y };
+  const mgmt = holonShape(y).mgmt;
 
   // Op window: the child's S1 glyphs, scaled so their minimal enclosing
   // circle fits the op circle (centred on it), upright like the top level.
-  const opsClip = enclosingCircle(units.flatMap(glyphOutline));
+  // Only the child glyphs' outlines are needed here.
+  const shapes = child.s1.map((u, i) => glyphShape(u, rowY(i), depth - 1, childPath));
+  const opsClip = enclosingCircle(shapes.flatMap(glyphOutline));
   const ops: Similarity = {
     x: op.x,
     y: op.y,
@@ -334,11 +389,17 @@ function holonGlyph(y: number, child: VsmSystem, units: UnitGlyph[]): UnitGlyph 
     offsetY: META_BOX.y + META_BOX.height / 2,
   };
 
+  let units: UnitGlyph[] | undefined;
   return {
-    op,
-    mgmt,
-    fill: { child, units, ops, opsClip, meta, metaClip: { ...META_CLIP } },
-    ...holonMarkers(op),
+    child,
+    // laid out on first read, then kept (same result every time)
+    get units() {
+      return (units ??= layoutUnits(child, depth - 1, path));
+    },
+    ops,
+    opsClip,
+    meta,
+    metaClip: { ...META_CLIP },
   };
 }
 

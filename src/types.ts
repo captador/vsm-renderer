@@ -283,8 +283,9 @@ export interface VsmRendererOptions {
   recursive?: boolean;
   /**
    * How many recursion levels are rendered inside each holon when
-   * {@link recursive} is on. Default `10` — enough for deep VSM hierarchies;
-   * pass `Infinity` to render the whole tree however deep it goes.
+   * {@link recursive} is on. Default `Infinity` — the whole tree; levels are
+   * laid out and drawn only as they become visible, so deep or large trees
+   * stay cheap. Pass a number to show fewer levels.
    * Change at runtime with {@link VsmRenderer.setRecursionDepth}.
    */
   recursionDepth?: number;
