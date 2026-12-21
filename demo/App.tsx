@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { VsmRenderer, DEFAULT_RECURSION_DEPTH } from '../src/index';
+import { VsmRenderer, DEFAULT_RECURSION_DEPTH, S2, S5, SPINE_X, rowY } from '../src/index';
 import type {
   VsmSystem,
   S1Unit,
@@ -13,6 +13,7 @@ import type {
   ChannelVisibility,
   VsmEvent,
   RendererTheme,
+  VsmAnnotation,
 } from '../src/index';
 
 // ============================================================================
@@ -34,10 +35,11 @@ const ALL_CHANNELS_ON = {
 // Sample Data
 // ============================================================================
 
-function createS1Unit(id: string, name: string, children?: VsmSystem): S1Unit {
+function createS1Unit(id: string, name: string, description: string, children?: VsmSystem): S1Unit {
   return {
     id,
     name,
+    description,
     operation: { id: `${id}-op` },
     management: { id: `${id}-mgmt` },
     children,
@@ -50,21 +52,52 @@ function createSystem(name: string, s1Units: S1Unit[]): VsmSystem {
     name: name,
     s1: s1Units,
     metasystem: {
-      s2: { id: `${name}-s2`, name: 'Coordination' },
-      s3: { id: `${name}-s3`, name: 'Control' },
-      s3star: { id: `${name}-s3star`, name: 'Audit' },
-      s4: { id: `${name}-s4`, name: 'Intelligence' },
-      s5: { id: `${name}-s5`, name: 'Policy/Identity' },
+      s2: {
+        id: `${name}-s2`,
+        name: 'Cohesion',
+        description: `Shared schedules and standards that keep the units of ${name} from oscillating.`,
+      },
+      s3: {
+        id: `${name}-s3`,
+        name: 'Coherence',
+        description: `Allocates resources, secure synergy, and agrees targets with the units of ${name}.`,
+      },
+      s3star: {
+        id: `${name}-s3star`,
+        name: 'Audit',
+        description: 'Sporadic checks of what really happens in operations.',
+      },
+      s4: {
+        id: `${name}-s4`,
+        name: 'Anticipation',
+        description: 'Scans the future environment and proposes adaptations.',
+      },
+      s5: {
+        id: `${name}-s5`,
+        name: 'Identity',
+        description: `Holds the identity of ${name} and balances S3 against S4.`,
+      },
     },
     environments: [
       ...s1Units.map((u, i) => ({
         id: `${u.id}-env`,
         s1Id: u.id,
         name: `Env ${String.fromCharCode(97 + i)}`,
+        // Shown in the blob's hover tooltip under its name
+        description: `Customers, suppliers and local rules that ${u.name} deals with.`,
       })),
-      { id: `${name}-env-unmapped`, s1Id: '', name: 'Unmapped slice' },
+      {
+        id: `${name}-env-unmapped`,
+        s1Id: '',
+        name: 'Unmapped slice',
+        description: 'Part of the environment no S1 unit is responsible for yet.',
+      },
     ],
-    futureEnvironment: { id: `${name}-future`, name: 'Future Environment' },
+    futureEnvironment: {
+      id: `${name}-future`,
+      name: 'Future Environment',
+      description: 'Markets, technology and regulation that System 4 watches.',
+    },
   };
 }
 
@@ -79,9 +112,14 @@ function createNestedVSM(depth: number = 0, unitCount: number = 3): VsmSystem {
     const letter = String.fromCharCode(97 + i);
     const unitName =
       depth === 0 ? `Operations Unit ${letter.toUpperCase()}` : `Sub-Unit ${letter.toUpperCase()}`;
+    // Shown in the unit's hover tooltip under its name
+    const description =
+      depth === 0
+        ? `Produces and delivers product line ${letter.toUpperCase()} to its own customers.`
+        : `Part of the operations of Level-${depth}; viable on its own.`;
     const nestedVSM =
       depth < DEMO_RECURSION_DEPTH ? createNestedVSM(depth + 1, depth === 0 ? 2 : 1) : undefined;
-    units.push(createS1Unit(`${letter}-${depth}`, unitName, nestedVSM));
+    units.push(createS1Unit(`${letter}-${depth}`, unitName, description, nestedVSM));
   }
   return createSystem(`Level-${depth}`, units);
 }
@@ -92,6 +130,18 @@ const initialSystem: VsmSystem = createNestedVSM(0, 3);
 // first paint (saved choice, else OS preference).
 const initialTheme: RendererTheme =
   document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+
+// Instructions shown with setAnnotations(): the host gives text and the box
+// centre in diagram coordinates (here placed via the exported layout
+// constants); the renderer sizes and styles the boxes.
+const INSTRUCTIONS: VsmAnnotation[] = [
+  { text: 'Hover any element for details', x: SPINE_X, y: S5.y - 20 },
+  {
+    text: 'Click any element to select it.\nDouble-click a unit with [+] to drill into its own VSM.',
+    x: S2.cx - 40,
+    y: rowY(2) + 90,
+  },
+];
 
 // ============================================================================
 // Info Panel Copy
@@ -166,6 +216,7 @@ const App: React.FC = () => {
   const [theme, setTheme] = useState<RendererTheme>(initialTheme);
   const [channels, setChannels] = useState<ChannelVisibility>(ALL_CHANNELS_ON);
   const [recursive, setRecursive] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(true);
   // Levels drawn inside each holon in recursive mode (library default: 10)
   const [recursionDepth, setRecursionDepth] = useState(
     Math.min(DEFAULT_RECURSION_DEPTH, DEMO_RECURSION_DEPTH)
@@ -275,6 +326,10 @@ const App: React.FC = () => {
             setNavStack([...event.path, event.unit.children]);
           }
           break;
+        case 'recursiveChange':
+          // toggled with the control next to the zoom buttons (e.g. in fullscreen)
+          setRecursive(event.recursive);
+          break;
         case 'drillUp':
           if (hasParent) {
             setNavStack(navStack.slice(0, -1));
@@ -302,6 +357,7 @@ const App: React.FC = () => {
       width: 900,
       height: 1100,
       theme: initialTheme,
+      annotations: INSTRUCTIONS,
     });
     rendererRef.current = renderer;
     return () => {
@@ -335,6 +391,11 @@ const App: React.FC = () => {
   useEffect(() => {
     rendererRef.current?.setRecursive(recursive);
   }, [recursive]);
+
+  // Host-supplied instruction boxes on the canvas
+  useEffect(() => {
+    rendererRef.current?.setAnnotations(showInstructions ? INSTRUCTIONS : []);
+  }, [showInstructions]);
 
   // How many nested levels are drawn inside each holon in recursive mode
   useEffect(() => {
@@ -556,6 +617,19 @@ const App: React.FC = () => {
                 in.
               </p>
             )}
+          </div>
+          <div className="section">
+            <h3>Instructions</h3>
+            <button
+              className={`channel-btn ${showInstructions ? 'on' : ''}`}
+              onClick={() => setShowInstructions((v) => !v)}
+            >
+              {showInstructions ? 'Hide' : 'Show'} instructions
+            </button>
+            <p className="hint">
+              Text boxes from <code>setAnnotations()</code>: the host gives text and centre; the
+              renderer sizes and styles them.
+            </p>
           </div>
           <div className="section">
             <h3>Channels</h3>

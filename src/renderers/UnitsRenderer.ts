@@ -23,6 +23,7 @@ import {
   type HolonCollector,
   type HolonView,
 } from './RecursionRenderer';
+import { META_TITLES, describedTooltip, tooltipAttrs, labelledTooltip } from './tooltip';
 
 const ALL_CHANNELS: ChannelVisibility = {
   a: true,
@@ -86,26 +87,20 @@ export function renderUnitsLayer(
   const n = system.s1.length;
   const windowOptions = { channels: recursion?.channels ?? ALL_CHANNELS, colors };
 
-  // Shared tooltip — shown on mgmt-box hover, added last so it renders above all units
-  const tooltip = new Konva.Label({ listening: false, visible: false, opacity: 0.92 });
-  tooltip.add(new Konva.Tag({ fill: '#2a2a2a', cornerRadius: 3 }));
-  tooltip.add(
-    new Konva.Text({
-      fontFamily: '-apple-system, system-ui, sans-serif',
-      fontSize: 11,
-      padding: 5,
-      fill: 'white',
-      listening: false,
-    })
-  );
-
   for (let i = 0; i < n; i++) {
     const unit = system.s1[i];
     const g = glyphs[i];
     const label = `1${String.fromCharCode(97 + i)}`; // 1a, 1b, 1c...
     const displayName = unit.name || label;
 
-    const unitGroup = new Konva.Group({ name: `unit-${i}`, x: 0, y: 0 });
+    // Hover tooltip: the full name (truncated in the box, absent in a filled
+    // holon) and the description, shown by the renderer like the metasystem ones
+    const unitGroup = new Konva.Group({
+      name: `unit-${i}`,
+      x: 0,
+      y: 0,
+      ...tooltipAttrs(labelledTooltip(unit, label)),
+    });
 
     const isHolon = Boolean(unit.children);
     // Filled holon (recursive mode): the child system replaces the name label
@@ -173,6 +168,7 @@ export function renderUnitsLayer(
       // are the child system's S3* and S2, so clicks address those
       const step = { index: i, unit };
       const marker = (pts: Pt[], color: string, stroke: string, key: 's3star' | 's2') => {
+        const node = fill.child.metasystem[key];
         const shape = new Konva.Line({
           points: pts.flatMap((p) => [p.x, p.y]),
           closed: true,
@@ -181,8 +177,9 @@ export function renderUnitsLayer(
           strokeWidth: 1,
           name: `holon-${key}-${i}`,
           ...crisp,
+          ...tooltipAttrs(describedTooltip(node, META_TITLES[key])),
         });
-        const id = fill.child.metasystem[key].id;
+        const id = node.id;
         shape.on('click tap', (e: KonvaEvt) => {
           stopBubble(e);
           emit({ type: `click:${key}`, id, holonPath: [step] } as VsmEvent);
@@ -296,9 +293,6 @@ export function renderUnitsLayer(
     unitGroup.on('mouseenter', () => {
       opCircle.fill(colors.hover);
       mgmtBox.fill(colors.hover);
-      tooltip.getText().text(displayName);
-      tooltip.position({ x: mgmtBounds.x1 + 6, y: mgmtBounds.y0 });
-      tooltip.visible(true);
       layer.batchDraw();
       const stage = layer.getStage();
       if (stage?.container()?.style) stage.container()!.style.cursor = 'pointer';
@@ -306,7 +300,6 @@ export function renderUnitsLayer(
     unitGroup.on('mouseleave', () => {
       opCircle.fill(colors.white);
       mgmtBox.fill(colors.white);
-      tooltip.visible(false);
       layer.batchDraw();
       const stage = layer.getStage();
       if (stage?.container()?.style) stage.container()!.style.cursor = 'grab';
@@ -314,7 +307,4 @@ export function renderUnitsLayer(
 
     layer.add(unitGroup);
   }
-
-  // Add tooltip last — renders above all unit groups within the layer
-  layer.add(tooltip);
 }

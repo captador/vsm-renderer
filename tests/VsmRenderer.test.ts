@@ -46,6 +46,7 @@ const mockStage = {
 
 // Group instance registry — populated by Group constructor
 type MockGroupEntry = {
+  opts: Record<string, unknown>;
   handlers: Map<string, Function[]>;
   fire: (event: string, arg?: object) => void;
   on: ReturnType<typeof vi.fn>;
@@ -90,7 +91,10 @@ vi.mock('konva', () => {
       (this.handlers.get(event) || []).forEach((cb) => cb(arg));
     }
 
-    constructor(_opts?: object) {
+    opts: Record<string, unknown>;
+
+    constructor(opts?: object) {
+      this.opts = (opts ?? {}) as Record<string, unknown>;
       mockGroupRegistry.groups.push(this as unknown as MockGroupEntry);
     }
   }
@@ -123,6 +127,8 @@ vi.mock('konva', () => {
 
   class Text {
     text = vi.fn();
+    width = vi.fn(() => 120);
+    height = vi.fn(() => 32);
     constructor(_opts?: object) {}
   }
 
@@ -190,6 +196,7 @@ function makeRenderer(
     height?: number;
     container?: HTMLElement;
     autoResize?: boolean;
+    annotations?: import('../src/types').VsmAnnotation[];
   } = {}
 ): VsmRenderer {
   return new VsmRenderer({
@@ -201,6 +208,7 @@ function makeRenderer(
     width: overrides.width,
     height: overrides.height,
     autoResize: overrides.autoResize,
+    annotations: overrides.annotations,
   });
 }
 
@@ -806,7 +814,8 @@ describe('VsmRenderer', () => {
       const container = makeContainer();
       new VsmRenderer({ container, system: makeSystem('root') });
       const buttons = container.querySelectorAll('button');
-      expect(buttons.length).toBe(4);
+      // zoom in, zoom out, 1:1, fullscreen, recursion toggle, up one level
+      expect(buttons.length).toBe(6);
     });
 
     it('appends a system label overlay to the container on construction', () => {
@@ -1254,6 +1263,240 @@ describe('VsmRenderer', () => {
       onEvent.mockClear();
       mockStageHandlers['dbltap']({ target: mockStageInstance });
       expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'drillUp' }));
+    });
+  });
+  describe('hover tooltip', () => {
+    // A hit shape inside a group marked with tooltip content, as the layer
+    // renderers create them (see src/renderers/tooltip.ts)
+    function hit(
+      content: object | undefined,
+      rect = { x: 10, y: 20, width: 30, height: 40 }
+    ): object {
+      const group = {
+        getAttr: (k: string) => (k === 'vsmTooltip' ? content : undefined),
+        getParent: () => null,
+        getClientRect: () => rect,
+      };
+      return { getAttr: () => undefined, getParent: () => group };
+    }
+    const tip = (container: HTMLElement) =>
+      container.querySelector('[role="tooltip"]') as HTMLElement;
+
+    it('adds a hidden tooltip overlay to the container', () => {
+      const container = makeContainer();
+      makeRenderer({ container });
+      expect(tip(container)).not.toBeNull();
+      expect(tip(container).style.display).toBe('none');
+    });
+
+    it('shows title and body right of the hovered element', () => {
+      const container = makeContainer();
+      makeRenderer({ container });
+      mockStageHandlers['mousemove']({ target: hit({ title: 'Policy', body: 'Why we exist.' }) });
+
+      const el = tip(container);
+      expect(el.style.display).toBe('block');
+      expect(el.textContent).toContain('Policy');
+      expect(el.textContent).toContain('Why we exist.');
+      // right of the element bounds (10 + 30) with an 8 px gap, top-aligned
+      expect(el.style.left).toBe('48px');
+      expect(el.style.top).toBe('20px');
+    });
+
+    it('flips to the left of an element at the right edge', () => {
+      const container = makeContainer();
+      makeRenderer({ container, width: 900 });
+      mockStageHandlers['mousemove']({
+        target: hit({ title: 'S2' }, { x: 880, y: 20, width: 15, height: 15 }),
+      });
+      expect(parseFloat(tip(container).style.left)).toBeLessThan(880);
+    });
+
+    it('hides over elements without a tooltip and when the pointer leaves', () => {
+      const container = makeContainer();
+      makeRenderer({ container });
+      mockStageHandlers['mousemove']({ target: hit({ title: 'S5' }) });
+      mockStageHandlers['mousemove']({ target: hit(undefined) });
+      expect(tip(container).style.display).toBe('none');
+
+      mockStageHandlers['mousemove']({ target: hit({ title: 'S5' }) });
+      mockStageHandlers['mouseleave']({});
+      expect(tip(container).style.display).toBe('none');
+    });
+
+    it('hides on the empty canvas, on zoom and on re-render', () => {
+      const container = makeContainer();
+      const renderer = makeRenderer({ container });
+      mockStageHandlers['mousemove']({ target: mockStageInstance });
+      expect(tip(container).style.display).toBe('none');
+
+      mockStageHandlers['mousemove']({ target: hit({ title: 'S5' }) });
+      renderer.zoomIn();
+      expect(tip(container).style.display).toBe('none');
+
+      mockStageHandlers['mousemove']({ target: hit({ title: 'S5' }) });
+      renderer.setSystem(makeSystem('other'));
+      expect(tip(container).style.display).toBe('none');
+    });
+
+    it('is removed by destroy()', () => {
+      const container = makeContainer();
+      const renderer = makeRenderer({ container });
+      renderer.destroy();
+      expect(tip(container)).toBeNull();
+    });
+  });
+
+  describe('annotations', () => {
+    const annotationGroups = () =>
+      mockGroupRegistry.groups.filter((g) => String(g.opts.name ?? '').startsWith('annotation-'));
+
+    beforeEach(() => {
+      mockGroupRegistry.groups.length = 0;
+    });
+
+    it('draws the annotations option at construction, centred on each point', () => {
+      makeRenderer({ annotations: [{ text: 'Start here', x: 450, y: 30 }] });
+      const groups = annotationGroups();
+      expect(groups).toHaveLength(1);
+      // mock Text measures 120 × 32
+      expect(groups[0].opts).toMatchObject({ x: 450 - 60, y: 30 - 16, listening: false });
+    });
+
+    it('setAnnotations() replaces the boxes', () => {
+      const renderer = makeRenderer({ annotations: [{ text: 'old', x: 0, y: 0 }] });
+      mockGroupRegistry.groups.length = 0;
+      renderer.setAnnotations([
+        { text: 'a', x: 100, y: 100 },
+        { text: 'b', x: 200, y: 200 },
+      ]);
+      expect(annotationGroups().map((g) => g.opts.name)).toEqual(['annotation-0', 'annotation-1']);
+
+      mockGroupRegistry.groups.length = 0;
+      renderer.setAnnotations([]);
+      expect(annotationGroups()).toHaveLength(0);
+    });
+
+    it('keeps the annotations across setSystem() and setTheme()', () => {
+      const renderer = makeRenderer({ annotations: [{ text: 'stay', x: 10, y: 10 }] });
+      mockGroupRegistry.groups.length = 0;
+      renderer.setSystem(makeSystem('other'));
+      expect(annotationGroups()).toHaveLength(1);
+
+      mockGroupRegistry.groups.length = 0;
+      renderer.setTheme('dark');
+      expect(annotationGroups()).toHaveLength(1);
+    });
+
+    it('does not keep a reference to the caller array', () => {
+      const list = [{ text: 'one', x: 0, y: 0 }];
+      const renderer = makeRenderer({ annotations: list });
+      list.push({ text: 'two', x: 1, y: 1 });
+      mockGroupRegistry.groups.length = 0;
+      renderer.setSystem(makeSystem('other'));
+      expect(annotationGroups()).toHaveLength(1);
+    });
+  });
+  describe('navigation controls (recursion toggle, up one level)', () => {
+    const control = (container: HTMLElement, name: string) =>
+      container.querySelector(`button[data-control="${name}"]`) as HTMLButtonElement;
+
+    // A root system whose only unit is a holon, drilled into by double-click
+    function drilled(onEvent = vi.fn()) {
+      const container = makeContainer();
+      const child = makeSystem('child', 1);
+      const root: VsmSystem = {
+        ...makeSystem('root', 1),
+        s1: [{ ...makeUnit('u0'), children: child }],
+      };
+      const renderer = makeRenderer({ container, system: root, onEvent });
+      const unit = mockGroupRegistry.groups.find((g) => g.opts.name === 'unit-0')!;
+      unit.fire('dblclick', { cancelBubble: false });
+      return { container, renderer, root, child, onEvent };
+    }
+
+    beforeEach(() => {
+      mockGroupRegistry.groups.length = 0;
+    });
+
+    it('the recursion toggle switches recursive mode and emits recursiveChange', () => {
+      const onEvent = vi.fn();
+      const container = makeContainer();
+      makeRenderer({ container, onEvent });
+      const btn = control(container, 'recursion');
+      expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+      onEvent.mockClear();
+      btn.click();
+      expect(onEvent).toHaveBeenCalledWith({ type: 'recursiveChange', recursive: true });
+      expect(btn.getAttribute('aria-pressed')).toBe('true');
+      expect(btn.title).toBe('Hide recursion levels');
+
+      btn.click();
+      expect(onEvent).toHaveBeenLastCalledWith({ type: 'recursiveChange', recursive: false });
+      expect(btn.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('the recursion toggle follows setRecursive() without emitting', () => {
+      const onEvent = vi.fn();
+      const container = makeContainer();
+      const renderer = makeRenderer({ container, onEvent });
+      onEvent.mockClear();
+      renderer.setRecursive(true);
+      expect(control(container, 'recursion').getAttribute('aria-pressed')).toBe('true');
+      expect(onEvent).not.toHaveBeenCalled();
+    });
+
+    it('setRecursive() with the current value does not re-render', () => {
+      const renderer = makeRenderer();
+      mockStage.batchDraw.mockClear();
+      renderer.setRecursive(false);
+      expect(mockStage.batchDraw).not.toHaveBeenCalled();
+    });
+
+    it('the up control is disabled at the top level', () => {
+      const container = makeContainer();
+      makeRenderer({ container });
+      expect(control(container, 'up').disabled).toBe(true);
+    });
+
+    it('the up control is enabled after a drill-down and drills up like double-click', () => {
+      const { container, onEvent } = drilled();
+      const up = control(container, 'up');
+      expect(up.disabled).toBe(false);
+
+      onEvent.mockClear();
+      up.click();
+      expect(onEvent).toHaveBeenCalledWith({ type: 'drillUp', path: [] });
+      expect(up.disabled).toBe(true);
+    });
+
+    it('setSystem() to an ancestor cuts the stack back (host breadcrumbs)', () => {
+      const { container, renderer, root, onEvent } = drilled();
+      renderer.setSystem(root);
+      expect(control(container, 'up').disabled).toBe(true);
+
+      // double-clicking the background no longer drills up
+      onEvent.mockClear();
+      mockStageHandlers['dblclick']({ target: mockStageInstance });
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'drillUp' }));
+    });
+
+    it('setSystem() to an unrelated system keeps the stack', () => {
+      const { container, renderer } = drilled();
+      renderer.setSystem(makeSystem('elsewhere'));
+      expect(control(container, 'up').disabled).toBe(false);
+    });
+
+    it('keeps pressed and disabled states across theme changes', () => {
+      const container = makeContainer();
+      const renderer = makeRenderer({ container });
+      control(container, 'recursion').click();
+      renderer.setTheme('dark');
+      const rec = control(container, 'recursion');
+      expect(rec.getAttribute('aria-pressed')).toBe('true');
+      expect(rec.style.borderColor).not.toBe('');
+      expect(control(container, 'up').style.opacity).toBe('0.4');
     });
   });
 });

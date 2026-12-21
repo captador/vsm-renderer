@@ -11,6 +11,8 @@ export type {
   S1Operation,
   S1Management,
   Metasystem,
+  MetasystemNode,
+  VsmAnnotation,
   EnvBlob,
   FutureEnvironment,
   ChannelId,
@@ -64,6 +66,9 @@ export {
   HOLON_TRIANGLE_AXIAL,
   HOLON_TRIANGLE_SIDE,
   HOLON_LOD_MIN_PX,
+  ANNOTATION_FONT_SIZE,
+  ANNOTATION_PADDING,
+  ANNOTATION_MAX_WIDTH,
   rowY,
   canvasHeight,
 } from './layout';

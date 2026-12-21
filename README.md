@@ -63,10 +63,12 @@ const renderer = new VsmRenderer({
 - Channel toggling: each channel independently shown/hidden at O(1) cost
 - Click and double-click events on every diagram element (metasystem bars, triangles, S1 units, env blobs, background)
 - Level label overlay: shows the current system name and, when drilled in, the parent unit name
-- Zoom / pan / fullscreen controls (DOM overlay, unaffected by canvas transforms)
+- Zoom / pan / fullscreen controls (DOM overlay, unaffected by canvas transforms), plus a recursion-levels toggle and an up-one-level button that keep working in fullscreen
 - Responsive sizing: `renderer.resize(width?, height?)` re-sizes the stage and re-centers the diagram (defaults to the container's `clientWidth`/`clientHeight`); pass `autoResize: true` to have the renderer observe the container with its own `ResizeObserver`, and the built-in fullscreen toggle re-fits automatically
 - Click selection: dashed-border highlight on the active element
-- Hover tooltips on S1 units showing full name
+- Hover tooltips: S1 units, metasystem functions and environments show their `name` and `description` (full name, also when truncated on the diagram). One constant-size tooltip at any zoom, also for elements inside holons in recursive mode
+- Metasystem names on the diagram: `name` is drawn inside the S5/S4/S3 bars and as a caption beside the S3\* ▽ / S2 △ triangles
+- Annotations: `annotations` option / `setAnnotations()` draws host-supplied text boxes (instructions, hints) — the host gives text and box centre in diagram coordinates, the library sizes and styles the box
 
 ## Development
 

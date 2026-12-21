@@ -34,8 +34,13 @@ export interface S1Management {
  */
 export interface S1Unit {
   id: string;
-  /** Display name shown inside the management square (truncated with "…" if too long). */
+  /**
+   * Display name shown inside the management square (truncated with "…" if
+   * too long) and, in full, as the title of the unit's hover tooltip.
+   */
   name: string;
+  /** Longer text shown in the unit's hover tooltip under its name. */
+  description?: string;
   operation: S1Operation;
   management: S1Management;
   /** Nested VSM — present when this unit is itself a viable system (holon). */
@@ -43,15 +48,31 @@ export interface S1Unit {
 }
 
 /**
+ * One metasystem function (S2, S3, S3\*, S4 or S5).
+ *
+ * `name` is drawn on the diagram — inside the S5/S4/S3 bar next to its
+ * number, or as a caption to the right of the S3\* ▽ / S2 △ triangle — and
+ * heads the hover tooltip; `description` is shown in the tooltip under it.
+ * Both are optional: without them the element shows only its number and has
+ * no tooltip.
+ */
+export interface MetasystemNode {
+  id: string;
+  /** Display name (truncated with "…" on the diagram when too long; full in the tooltip). */
+  name?: string;
+  /** Longer text shown in the hover tooltip. */
+  description?: string;
+}
+
+/**
  * The five metasystem functions. All five are required at every recursion level.
- * `name` is optional and used only for display in the host UI info panel.
  */
 export interface Metasystem {
-  s2: { id: string; name?: string };
-  s3: { id: string; name?: string };
-  s3star: { id: string; name?: string };
-  s4: { id: string; name?: string };
-  s5: { id: string; name?: string };
+  s2: MetasystemNode;
+  s3: MetasystemNode;
+  s3star: MetasystemNode;
+  s4: MetasystemNode;
+  s5: MetasystemNode;
 }
 
 /**
@@ -68,13 +89,19 @@ export interface EnvBlob {
   id: string;
   /** ID of the S1 unit this environment belongs to. Required for a mapped blob; omit/empty for not-mapped slices. */
   s1Id?: string;
+  /** Label drawn on a mapped blob (truncated with "…"; the id when empty) and title of its hover tooltip. */
   name?: string;
+  /** Longer text shown in the blob's hover tooltip under its name. */
+  description?: string;
 }
 
 /** The future environment blob scanned by System 4. */
 export interface FutureEnvironment {
   id: string;
+  /** Title of the blob's hover tooltip (nothing is drawn on the blob itself). */
   name?: string;
+  /** Longer text shown in the blob's hover tooltip under its name. */
+  description?: string;
 }
 
 /**
@@ -119,6 +146,32 @@ export interface VsmSystem {
    */
   environments: EnvBlob[];
   futureEnvironment: FutureEnvironment;
+}
+
+// ============================================================================
+// Annotations
+// ============================================================================
+
+/**
+ * A text box drawn on the diagram — an instruction, hint or note supplied by
+ * the host. The host says what to show and where; the renderer decides how:
+ * font, padding, border and colors are fixed by the library (and follow the
+ * theme), and the box is sized to fit the text — lines longer than
+ * `ANNOTATION_MAX_WIDTH` wrap at word boundaries, `\n` starts a new line.
+ *
+ * Coordinates are diagram coordinates, the same space as the exported layout
+ * constants (`S5`, `S2`, `CIRCLE_X`, `rowY(i)`, …; canvas viewBox
+ * 0 0 900 1100), so a box can be placed relative to any element and pans and
+ * zooms with the diagram. Boxes are drawn above the diagram and do not catch
+ * pointer events, so the elements under them stay clickable.
+ */
+export interface VsmAnnotation {
+  /** Text to show. */
+  text: string;
+  /** X of the box centre, diagram coordinates. */
+  x: number;
+  /** Y of the box centre, diagram coordinates. */
+  y: number;
 }
 
 // ============================================================================
@@ -235,6 +288,12 @@ export type VsmEvent =
       holonPath?: HolonPath;
     }
   | { type: 'drillUp'; path: VsmSystem[] }
+  /**
+   * The user toggled recursive mode with the built-in control (next to the
+   * zoom buttons); `recursive` is the new state. Not emitted by
+   * {@link VsmRenderer.setRecursive} — lets a host keep its own toggle in sync.
+   */
+  | { type: 'recursiveChange'; recursive: boolean }
   // Lifecycle
   /** Fired once after the renderer is fully initialised. */
   | { type: 'ready' }
@@ -347,4 +406,11 @@ export interface VsmRendererOptions {
    * {@link VsmRenderer.setDrillOnDoubleClick}.
    */
   drillOnDoubleClick?: boolean;
+  /**
+   * Text boxes (instructions, hints, notes) drawn on top of the diagram, each
+   * centred on its `x`/`y` in diagram coordinates and sized by the renderer
+   * to fit its text. They stay across {@link VsmRenderer.setSystem} calls.
+   * Default none. Change at runtime with {@link VsmRenderer.setAnnotations}.
+   */
+  annotations?: VsmAnnotation[];
 }

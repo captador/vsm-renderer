@@ -17,6 +17,7 @@ import {
   plainGlyph,
   type UnitGlyph,
 } from '../layout';
+import { describedTooltip, labelledTooltip, tooltipAttrs } from './tooltip';
 
 const ENV_BLOB_EX = ENV_X + 40; // right edge of env blob (used for eye-loops)
 const EYE_CX = 462; // left edge of eye-loop (near circle left)
@@ -74,7 +75,12 @@ export function renderEnvironmentLayer(
   );
 
   // --- Future environment blob (green, top) ---
-  const futureBlob = new Konva.Group({ name: 'futureEnv', opacity: 0.92 });
+  // Nothing is drawn on the blob, so it has a tooltip only when described
+  const futureBlob = new Konva.Group({
+    name: 'futureEnv',
+    opacity: 0.92,
+    ...tooltipAttrs(describedTooltip(system.futureEnvironment, 'Future environment')),
+  });
 
   const futureBlobPath = new Konva.Path({
     data: blob(ENV_X, 150, 46, 40, 7),
@@ -117,7 +123,13 @@ export function renderEnvironmentLayer(
     const fill = isUnmapped ? colors.envBlobUnmapped : colors.envBlob;
     const opacity = isUnmapped ? 0.55 : 0.72;
 
-    const envBlobGroup = new Konva.Group({ name: `env-${i}`, opacity });
+    // Tooltip: the full label (truncated on a mapped blob, "?" on a
+    // not-mapped slice) and the description
+    const envBlobGroup = new Konva.Group({
+      name: `env-${i}`,
+      opacity,
+      ...tooltipAttrs(labelledTooltip(envBlobData, envBlobData.id)),
+    });
 
     const envPath = new Konva.Path({
       data: blob(ENV_X, y, 43, 86, i + 3, 0.6),

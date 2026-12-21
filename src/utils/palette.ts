@@ -28,6 +28,12 @@ export const COLORS = {
   // Labels
   label: '#3A3F45', // Unit name labels (dark on light canvas)
   labelMuted: '#777777', // '?' marker on unmapped env slices
+  caption: '#3A3F45', // S3* / S2 name captions, drawn on the canvas itself
+
+  // Annotations (host-supplied text boxes)
+  noteFill: '#FFFFFF',
+  noteStroke: '#9A9A9A',
+  noteText: '#3A3F45',
 
   // Derived aliases (for channel code clarity)
   amber: '#FFCC50',
@@ -58,7 +64,8 @@ export type Palette = { [K in keyof typeof COLORS]: string };
 
 /**
  * Colors overridden in dark theme. Only the colors that are unreadable on a
- * dark canvas change (navy connectors, amplifier arrows); mid greys and
+ * dark canvas change (navy connectors, amplifier arrows, captions and
+ * annotation boxes drawn on the canvas itself); mid greys and
  * saturated fills work on both backgrounds. Unit labels are NOT overridden:
  * they sit on white-filled shapes (management squares), which stay white in
  * dark theme. Env blob labels use `white` directly (they sit on grey blobs).
@@ -67,6 +74,10 @@ const DARK_OVERRIDES: Partial<Palette> = {
   navy: '#8FA8E8', // light periwinkle connectors
   amplifier: '#C8C8C8',
   envOuter: '#2A2E38', // dark grey wash for the outer env amoeba
+  caption: '#D6DAE2', // captions sit on the dark canvas, not on a shape
+  noteFill: '#262B36',
+  noteStroke: '#4A5262',
+  noteText: '#D6DAE2',
 };
 
 /** Resolve the palette for a theme. */

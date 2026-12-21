@@ -54,8 +54,9 @@ All options are passed as a single object to `new VsmRenderer(options)`.
 | `recursionDepth`     | `number`                     | no       | `Infinity`      | How many recursion levels are rendered inside each holon when `recursive` is on (default: the whole tree)         |
 | `infiniteZoom`       | `boolean`                    | no       | `false`         | Unbounded zoom (no `MIN_ZOOM`/`MAX_ZOOM` clamp); change with `setInfiniteZoom()`                                  |
 | `drillOnDoubleClick` | `boolean`                    | no       | `true`          | Double-clicking a holon drills into it; `false` keeps the rendered system (change with `setDrillOnDoubleClick()`) |
+| `annotations`        | `VsmAnnotation[]`            | no       | `[]`            | Text boxes (instructions, hints) drawn on the diagram; change with `setAnnotations()`                             |
 
-The container element will have `position: relative` set on it and will receive three injected children: the Konva `div.konvajs-content` wrapper, the controls overlay `div` (top-right), and the system label overlay `div` (top-left).
+The container element will have `position: relative` set on it and will receive four injected children: the Konva `div.konvajs-content` wrapper, the controls overlay `div` (top-right), the system label overlay `div` (top-left) and the hover tooltip `div` (`role="tooltip"`, hidden until an element with a name or description is hovered).
 
 ---
 
@@ -70,7 +71,7 @@ renderer.setSystem(unit.children!); // drill into sub-VSM
 renderer.setSystem(parentSystem); // drill back up
 ```
 
-The selection highlight is cleared automatically on each `setSystem` call. Note that `setSystem` does **not** update the internal breadcrumb stack — use `drillUp()` or respond to `drillDown` / `drillUp` events for stack-aware navigation.
+The selection highlight is cleared automatically on each `setSystem` call. Note that `setSystem` does **not** push onto the internal breadcrumb stack — use `drillUp()` or respond to `drillDown` / `drillUp` events for stack-aware navigation. It does cut the stack back when `system` is one of its ancestors (a host navigating up through its own breadcrumbs or a "reset to root" button), so `drillUp()`, the up control and background double-click continue from the level actually shown.
 
 ### `drillUp(): void`
 
@@ -80,7 +81,7 @@ Navigate up one level in the internal breadcrumb stack. Pops the most recent anc
 renderer.drillUp(); // go back to parent VSM
 ```
 
-Double-clicking the canvas background also triggers `drillUp()` automatically when a stack is present, or resets the view when at root.
+Double-clicking the canvas background also triggers `drillUp()` automatically when a stack is present, or resets the view when at root. The **up control** in the controls overlay (corner-arrow icon, below the recursion toggle) calls `drillUp()` too; it is disabled at the root level — useful in fullscreen, where the host's own navigation is hidden.
 
 ### `setLevelLabel(label: string | null): void`
 
@@ -117,7 +118,9 @@ Scale the canvas down by `factor` (default `1.4`). Clamped to `MIN_ZOOM = 0.1`, 
 
 ### `setRecursive(recursive: boolean): void`
 
-Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. Small S3\* ▽ and S2 △ markers sit in the gap between circle and frame — S3\* left of the connector pointing at the circle, S2 right of it pointing at the frame (`HOLON_TRIANGLE_*`). The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. **Level of detail:** a holon's interior is built only when its op circle is at least `HOLON_LOD_MIN_PX` device pixels in radius (CSS size × canvas pixel ratio, so a 3× screen shows deeper levels than a 1× screen at the same zoom) and the holon is within the viewport (plus a 25% margin); interiors that leave the viewport are hidden, and those that shrink below half the threshold are freed. The decision is the pure function `holonDetail()` (`src/layout/lod.ts`), applied on every render, zoom, pan and resize — the walk only descends into shown holons, so the per-frame cost follows what is visible, not the size of the tree. **Interaction:** everything drawn inside a holon is interactive like the top level — the child S1 units in the op circle, the child S5/S4/S3 bars in the frame, and the S3\* / S2 markers in the gap (which stand for the child system's S3\* / S2). Their events carry `holonPath` (see [Clicks inside holons](#clicks-inside-holons-holonpath)); click handlers stop bubbling, so the innermost element wins over the holon unit around it, and the click highlight follows the element into its holon. Re-renders the diagram; drill-down/up navigation keeps working (see `setDrillOnDoubleClick()`). Default `false`.
+Toggle **recursive mode**: show all recursion levels at once instead of only via drill-down. When on, every holon (S1 unit with `children`) is drawn as a _filled holon glyph_: the op circle keeps its position `(CIRCLE_X, rowY)` but is enlarged to `HOLON_OPS_R`, and the management square is replaced by a frame rotated by `HOLON_ROTATION` (45° clockwise) whose centre lies on the circle's vertical rotated by the same angle — circle and frame share one axis, joined by a connector. The frame shows the child metasystem (S5/S4/S3 bars and the spine connectors between them) at the fixed scale `HOLON_META_SCALE`, running along the axis with S3 next to the circle. The circle shows the child's S1 units — laid out by the very same rule one level deeper — scaled so their minimal enclosing circle fits inside, upright. Small S3\* ▽ and S2 △ markers sit in the gap between circle and frame — S3\* left of the connector pointing at the circle, S2 right of it pointing at the frame (`HOLON_TRIANGLE_*`). The glyph therefore has the same shape and screen orientation at every level: zooming into any holon looks like the level above. All unit geometry comes from one pure recursive pass, `layoutUnits(system, depth)` in `src/layout/holon.ts`; the channel attachment points (audit and coordination rungs, dependency waves, algedonic origin), the eye-loops and the click highlight read the same glyphs, so they always match what is drawn and neighbouring S1 rows never overlap. Inside a holon only channel c (operational dependencies) is drawn; channels to S2, S3\* and the environment, the environment layer and the S5 arms/homeostat are not. Recursion continues up to `recursionDepth` levels. **Level of detail:** a holon's interior is built only when its op circle is at least `HOLON_LOD_MIN_PX` device pixels in radius (CSS size × canvas pixel ratio, so a 3× screen shows deeper levels than a 1× screen at the same zoom) and the holon is within the viewport (plus a 25% margin); interiors that leave the viewport are hidden, and those that shrink below half the threshold are freed. The decision is the pure function `holonDetail()` (`src/layout/lod.ts`), applied on every render, zoom, pan and resize — the walk only descends into shown holons, so the per-frame cost follows what is visible, not the size of the tree. **Interaction:** everything drawn inside a holon is interactive like the top level — the child S1 units in the op circle, the child S5/S4/S3 bars in the frame, and the S3\* / S2 markers in the gap (which stand for the child system's S3\* / S2). Their events carry `holonPath` (see [Clicks inside holons](#clicks-inside-holons-holonpath)); click handlers stop bubbling, so the innermost element wins over the holon unit around it, and the click highlight follows the element into its holon. Re-renders the diagram (no-op when the value is unchanged); drill-down/up navigation keeps working (see `setDrillOnDoubleClick()`). Default `false`.
+
+The **recursion toggle** in the controls overlay (layers icon, shown pressed while recursive mode is on) switches the mode too — handy in fullscreen — and emits `{ type: 'recursiveChange', recursive }` so a host with its own toggle can stay in sync; `setRecursive()` itself emits nothing.
 
 Enabling recursive mode also enables infinite zoom (deep nesting levels are sub-pixel at the default `MAX_ZOOM` clamp); disabling it restores the clamp unless `infiniteZoom` was set explicitly. Unit outlines use constant-width strokes under zoom, so nested levels stay crisp when zoomed in far.
 
@@ -158,9 +161,27 @@ ro.observe(container);
 
 Zoom and vertical pan are preserved; horizontal pan is re-centered so the diagram spine (`SPINE_X`) stays centered in the new width. The built-in fullscreen toggle calls `resize()` automatically on `fullscreenchange`.
 
+### `setAnnotations(annotations: VsmAnnotation[]): void`
+
+Replace the text boxes drawn on top of the diagram — instructions, hints or notes. The host says **what** to show and **where**; the renderer decides **how**:
+
+- each `VsmAnnotation` is `{ text, x, y }` — the text and the centre of its box in **diagram coordinates**, the same space as the exported layout constants (`S5`, `S2`, `CIRCLE_X`, `rowY(i)`, …; viewBox 0 0 900 1100). Boxes therefore pan and zoom with the diagram, and can be placed relative to any element;
+- font (`ANNOTATION_FONT_SIZE` = 12), padding (`ANNOTATION_PADDING` = 8), border, corner radius and colors (theme-aware) are fixed by the library; the box is as wide as the longest line, at most `ANNOTATION_MAX_WIDTH` (240, padding included) — longer lines wrap at word boundaries, `\n` starts a new line — and as tall as the resulting lines;
+- boxes sit on their own layer above the diagram and do not catch pointer events, so elements underneath stay clickable;
+- they stay across `setSystem()` / `setTheme()` / `setRecursive()` calls; pass `[]` to remove them. Entries with blank text or non-finite coordinates are skipped.
+
+```typescript
+import { S2, S5, SPINE_X } from '@captador/vsm-renderer';
+
+renderer.setAnnotations([
+  { text: 'Hover S2–S5 for descriptions', x: SPINE_X, y: S5.y - 20 },
+  { text: 'Coordination rules live here', x: S2.cx, y: S2.botY + 40 },
+]);
+```
+
 ### `destroy(): void`
 
-Tear down the Konva stage, disconnect the container `ResizeObserver` (if `autoResize` was enabled), remove the controls and system-label overlay DOM elements, and de-register all event listeners. Call this in framework cleanup hooks (React `useEffect` return, Vue `onUnmounted`, etc.).
+Tear down the Konva stage, disconnect the container `ResizeObserver` (if `autoResize` was enabled), remove the controls, system-label and tooltip overlay DOM elements, and de-register all event listeners. Call this in framework cleanup hooks (React `useEffect` return, Vue `onUnmounted`, etc.).
 
 ```typescript
 useEffect(() => {
@@ -203,10 +224,11 @@ All events are delivered via the `onEvent` callback. The `VsmEvent` union type i
 
 The renderer manages its own internal breadcrumb stack. Navigation events are emitted after the renderer has already transitioned to the new system.
 
-| `event.type` | Extra fields                                         | Fired when                                                                |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------- |
-| `drillDown`  | `index: number`, `unit: S1Unit`, `path: VsmSystem[]` | A holon S1 unit was double-clicked; renderer drilled into `unit.children` |
-| `drillUp`    | `path: VsmSystem[]`                                  | `drillUp()` was called (or canvas was double-clicked at non-root level)   |
+| `event.type`      | Extra fields                                         | Fired when                                                                |
+| ----------------- | ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| `drillDown`       | `index: number`, `unit: S1Unit`, `path: VsmSystem[]` | A holon S1 unit was double-clicked; renderer drilled into `unit.children` |
+| `drillUp`         | `path: VsmSystem[]`                                  | `drillUp()` was called (or canvas was double-clicked at non-root level)   |
+| `recursiveChange` | `recursive: boolean`                                 | The user toggled recursive mode with the control next to the zoom buttons |
 
 `path` is the breadcrumb stack **after** the transition — an empty array means the root is now active.
 
@@ -295,6 +317,7 @@ interface VsmSystem {
 interface S1Unit {
   id: string;
   name: string;
+  description?: string;
   operation: { id: string };
   management: { id: string };
   children?: VsmSystem; // present → unit is a holon (drillable)
@@ -303,19 +326,43 @@ interface S1Unit {
 
 Units with `children` are rendered with a thicker border (stroke ~3.5 px vs ~2 px) to signal drillability without an explicit icon.
 
+`name` is drawn in the management square (truncated with "…"); hovering the unit shows a tooltip with the full name (or its row label "1a", "1b", … when empty) over the optional `description`.
+
 ### `Metasystem`
 
 ```typescript
+interface MetasystemNode {
+  id: string;
+  name?: string;
+  description?: string;
+}
+
 interface Metasystem {
-  s2: { id: string; name?: string };
-  s3: { id: string; name?: string };
-  s3star: { id: string; name?: string };
-  s4: { id: string; name?: string };
-  s5: { id: string; name?: string };
+  s2: MetasystemNode;
+  s3: MetasystemNode;
+  s3star: MetasystemNode;
+  s4: MetasystemNode;
+  s5: MetasystemNode;
 }
 ```
 
-`name` is optional on every sub-system and is used only for display in a host UI info panel.
+`name` and `description` are optional on every metasystem function:
+
+- `name` is drawn on the diagram — inside the S5/S4/S3 bar, right of its number (dark text, word-wrapped, truncated with "…"), and as a caption to the right of the S3\* ▽ and S2 △ triangles, which have no room inside (between the triangle and the S3 bar or the canvas edge; theme-aware color). Inside filled holons (recursive mode) the names show in the mini bars too; triangle captions are clipped out there, like the triangles.
+- Hovering an element that has a name or description shows a tooltip: the name in bold (or "System 5" etc. when only a description is given) over the description. The S3\* ▽ / S2 △ markers of a filled holon show the child system's tooltip.
+- Without either, the element looks as before — number only, no tooltip.
+
+### `VsmAnnotation`
+
+```typescript
+interface VsmAnnotation {
+  text: string;
+  x: number; // box centre, diagram coordinates
+  y: number;
+}
+```
+
+See [`setAnnotations()`](#setannotationsannotations-vsmannotation-void).
 
 ### `EnvBlob`
 
@@ -324,8 +371,11 @@ interface EnvBlob {
   id: string;
   s1Id?: string; // ID of the mapped S1 unit; omit for not-mapped slices
   name?: string;
+  description?: string;
 }
 ```
+
+`name` (or `id` when empty) is drawn on a mapped blob, truncated with "…"; a not-mapped slice shows "?". Hovering any blob shows a tooltip with the full name over the optional `description`.
 
 ### `FutureEnvironment`
 
@@ -333,8 +383,11 @@ interface EnvBlob {
 interface FutureEnvironment {
   id: string;
   name?: string;
+  description?: string;
 }
 ```
+
+Nothing is drawn on the future-environment blob; when it has a `name` or `description`, hovering it shows them in a tooltip (title "Future environment" when only a description is given).
 
 ### `ChannelVisibility`
 
@@ -349,18 +402,19 @@ Default: `{ a: true, b: true, c: true, d: true, e: true, f: true, g: false }`.
 
 ## Konva layer architecture
 
-The renderer uses **six Konva layers** stacked bottom-to-top:
+The renderer uses **seven Konva layers** stacked bottom-to-top:
 
-| Layer       | Renderer module      | Contents                                                                                        |
-| ----------- | -------------------- | ----------------------------------------------------------------------------------------------- |
-| `env`       | EnvironmentRenderer  | Outer silhouette, future-env blob, sub-env blobs, eye-loops (circle end follows the unit glyph) |
-| `channels`  | ChannelRenderer      | Seven channel groups (a–g), each a `Konva.Group`                                                |
-| `meta`      | MetasystemRenderer   | S5/S4/S3 bars, S3\*/S2 triangles, spine connectors, elbow feeds                                 |
-| `units`     | UnitsRenderer        | S1 op circles, mgmt rects, diagonal connectors, label tooltip                                   |
-| `top`       | TopLayerRenderer     | S5 dampening arms, S3↔S4 homeostat arrows                                                       |
-| `selection` | VsmRenderer (inline) | Dashed-border highlight shapes for the selected element                                         |
+| Layer         | Renderer module      | Contents                                                                                        |
+| ------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `env`         | EnvironmentRenderer  | Outer silhouette, future-env blob, sub-env blobs, eye-loops (circle end follows the unit glyph) |
+| `channels`    | ChannelRenderer      | Seven channel groups (a–g), each a `Konva.Group`                                                |
+| `meta`        | MetasystemRenderer   | S5/S4/S3 bars with names, S3\*/S2 triangles with captions, spine connectors, elbow feeds        |
+| `units`       | UnitsRenderer        | S1 op circles, mgmt rects, diagonal connectors, labels                                          |
+| `top`         | TopLayerRenderer     | S5 dampening arms, S3↔S4 homeostat arrows                                                       |
+| `annotations` | AnnotationRenderer   | Host text boxes (`VsmAnnotation`); not listening                                                |
+| `selection`   | VsmRenderer (inline) | Dashed-border highlight shapes for the selected element                                         |
 
-All six layers are added to a single `Konva.Stage`. The selection layer is the topmost so highlights are never obscured.
+All seven layers are added to a single `Konva.Stage`. The selection layer is the topmost so highlights are never obscured.
 
 ### Key Konva patterns
 
@@ -370,13 +424,13 @@ All six layers are added to a single `Konva.Stage`. The selection layer is the t
 
 **batchDraw for hover.** Hover handlers call `layer.batchDraw()` after changing a fill, which coalesces redraws within a single frame — avoiding multiple canvas flushes per event.
 
-**Konva.Label tooltip.** `UnitsRenderer` creates one shared `Konva.Label` per render (added last to the units layer so it renders above all unit groups). On `mouseenter` the label's text and position are updated and it is made visible; on `mouseleave` it is hidden. This avoids DOM manipulation inside a canvas renderer.
+**Hover tooltip (DOM overlay).** Hoverable elements carry their tooltip content as a Konva attribute (`vsmTooltip`, set via `tooltipAttrs()` in `src/renderers/tooltip.ts`) instead of handling the tooltip themselves: S1 unit groups carry the unit's full name (or its row label, "1a"…) and description, env blobs their name (or id) and description, metasystem elements and the future environment their name and description when they have one. `VsmRenderer` listens to the stage's `mousemove`, walks up from the hit shape to the nearest marked node (`findTooltip()` — so the innermost element wins, also inside nested holon windows: a unit inside a holon over the holon) and shows one shared `<div role="tooltip">` right of the node's outline, flipping to the left at the container's right edge. The outline (`tooltipAnchorRect()`) is the union of the node's direct child shapes; nested groups — a filled holon's clipped windows, which Konva measures without their clip — are left out. Being DOM, the tooltip keeps a constant screen size at any zoom and is never clipped by the canvas. It hides on `mouseleave`, drag, zoom and re-render.
 
 **Selection layer pattern.** Rather than tracking and restoring the previous fill of selected shapes, the renderer draws fresh overlay shapes (dashed `Konva.Rect`, `Konva.Circle`, `Konva.Line`) on the dedicated `selectionLayer`. Clearing selection destroys those overlay shapes — the underlying elements are untouched.
 
 **Channel groups.** Each channel (a–g) is a `Konva.Group` stored in `channelGroups`. `setChannels()` toggles `group.visible()` without re-rendering, keeping channel show/hide at O(1).
 
-**Controls overlay.** Zoom/pan controls are plain DOM `<button>` elements appended to the container element (not Konva shapes), positioned `position: absolute; top: 16px; right: 16px` so they remain fixed in the container viewport regardless of canvas pan/zoom transforms. Fullscreen uses the browser Fullscreen API; the `fullscreenchange` event listener is cleaned up in `destroy()`.
+**Controls overlay.** Zoom/pan controls are plain DOM `<button>` elements appended to the container element (not Konva shapes), positioned `position: absolute; top: 16px; right: 16px` so they remain fixed in the container viewport regardless of canvas pan/zoom transforms: zoom in, zoom out, 1:1, fullscreen, then — after a small gap — the recursion toggle (`data-control="recursion"`, `aria-pressed` while on) and up one level (`data-control="up"`, disabled at the root). Because they live in the container, they stay available in fullscreen. Fullscreen uses the browser Fullscreen API; the `fullscreenchange` event listener is cleaned up in `destroy()`.
 
 **System label overlay.** A `<div>` injected at `top: 12px; left: 12px` displays the current system name. When `levelLabel` is set it shows two lines: the label (bold navy, 14 px) and `system.name` (grey, 11 px). Updated on every `setSystem` / `setLevelLabel` call without touching the Konva stage.
 
@@ -450,7 +504,7 @@ src/
 │   ├── MetasystemRenderer.ts  # S2–S5 bars, triangles, spine connectors
 │   ├── RecursionRenderer.ts   # Filled-holon windows (recursive mode): child S1s in the op circle, child S5/S4/S3 in the frame; viewport-driven building
 │   ├── TopLayerRenderer.ts    # S5 arms, homeostat arrows
-│   └── UnitsRenderer.ts       # S1 circles, squares, diagonal lines, tooltip
+│   └── UnitsRenderer.ts       # S1 circles, squares, diagonal lines, labels
 └── utils/
     ├── geometry.ts          # blob(), wave(), envSilhouette() shape generators
     └── palette.ts           # COLORS map and lightenHex() utility
