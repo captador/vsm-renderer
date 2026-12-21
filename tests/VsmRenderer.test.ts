@@ -814,8 +814,8 @@ describe('VsmRenderer', () => {
       const container = makeContainer();
       new VsmRenderer({ container, system: makeSystem('root') });
       const buttons = container.querySelectorAll('button');
-      // zoom in, zoom out, 1:1, fullscreen, recursion toggle, up one level
-      expect(buttons.length).toBe(6);
+      // zoom in, zoom out, 1:1, fullscreen, recursion toggle, up, down
+      expect(buttons.length).toBe(7);
     });
 
     it('appends a system label overlay to the container on construction', () => {
@@ -1497,6 +1497,148 @@ describe('VsmRenderer', () => {
       expect(rec.getAttribute('aria-pressed')).toBe('true');
       expect(rec.style.borderColor).not.toBe('');
       expect(control(container, 'up').style.opacity).toBe('0.4');
+    });
+  });
+  describe('drill-down control and drillDown()', () => {
+    const control = (container: HTMLElement, name: string) =>
+      container.querySelector(`button[data-control="${name}"]`) as HTMLButtonElement;
+    const menu = (container: HTMLElement) =>
+      container.querySelector('[role="menu"]') as HTMLElement | null;
+    const items = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('[role="menuitem"]')) as HTMLButtonElement[];
+
+    // Root with units 0 and 2 drillable, unit 1 a leaf
+    function setup(opts: { drillOnDoubleClick?: boolean } = {}) {
+      const onEvent = vi.fn();
+      const container = makeContainer();
+      const childA = makeSystem('childA', 1);
+      const childC = makeSystem('childC', 1);
+      const root: VsmSystem = {
+        ...makeSystem('root', 3),
+        s1: [
+          { ...makeUnit('a'), name: 'Alpha', description: 'First line', children: childA },
+          { ...makeUnit('b'), name: 'Beta' },
+          { ...makeUnit('c'), name: '', children: childC },
+        ],
+      };
+      const renderer = new VsmRenderer({ container, system: root, onEvent, ...opts });
+      return { renderer, container, root, childA, childC, onEvent };
+    }
+
+    it('drillDown(index) enters a holon and emits drillDown with the stack', () => {
+      const { renderer, root, onEvent, container } = setup();
+      onEvent.mockClear();
+      renderer.drillDown(2);
+      expect(onEvent).toHaveBeenCalledWith({
+        type: 'drillDown',
+        index: 2,
+        unit: root.s1[2],
+        path: [root],
+      });
+      expect(control(container, 'up').disabled).toBe(false);
+      // childC has no holons: nothing further to drill into
+      expect(control(container, 'down').disabled).toBe(true);
+      renderer.drillUp();
+      expect(onEvent).toHaveBeenLastCalledWith({ type: 'drillUp', path: [] });
+    });
+
+    it('drillDown(index) ignores leaves and out-of-range indices', () => {
+      const { renderer, onEvent, container } = setup();
+      onEvent.mockClear();
+      renderer.drillDown(1);
+      renderer.drillDown(99);
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(control(container, 'up').disabled).toBe(true);
+    });
+
+    it('drillDown(index) works with drillOnDoubleClick off', () => {
+      const { renderer, onEvent } = setup({ drillOnDoubleClick: false });
+      onEvent.mockClear();
+      renderer.drillDown(0);
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'drillDown', index: 0 })
+      );
+    });
+
+    it('the down control is disabled when the level has no holons', () => {
+      const container = makeContainer();
+      makeRenderer({ container });
+      expect(control(container, 'down').disabled).toBe(true);
+    });
+
+    it('opens a menu that lists only the drillable units', () => {
+      const { container } = setup();
+      const down = control(container, 'down');
+      expect(down.disabled).toBe(false);
+      expect(down.getAttribute('aria-haspopup')).toBe('menu');
+
+      down.click();
+      expect(menu(container)).not.toBeNull();
+      expect(down.getAttribute('aria-expanded')).toBe('true');
+      const list = items(container);
+      expect(list.map((i) => i.dataset.index)).toEqual(['0', '2']);
+      // row label + name (id when unnamed); description as the item's title
+      expect(list[0].textContent).toBe('1aAlpha');
+      expect(list[0].title).toBe('First line');
+      expect(list[1].textContent).toBe('1cc');
+    });
+
+    it('picking an item drills into that unit and closes the menu', () => {
+      const { container, root, onEvent } = setup();
+      control(container, 'down').click();
+      onEvent.mockClear();
+      items(container)[1].click();
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'drillDown', index: 2, unit: root.s1[2], path: [root] })
+      );
+      expect(menu(container)).toBeNull();
+      expect(control(container, 'down').getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('closes on a second click, Escape, or a pointer down outside', () => {
+      const { container } = setup();
+      const down = control(container, 'down');
+      down.click();
+      down.click();
+      expect(menu(container)).toBeNull();
+
+      down.click();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(menu(container)).toBeNull();
+
+      down.click();
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(menu(container)).toBeNull();
+    });
+
+    it('moves focus between items with the arrow keys', () => {
+      const { container } = setup();
+      control(container, 'down').click();
+      const [first, second] = items(container);
+      expect(document.activeElement).toBe(first);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      expect(document.activeElement).toBe(second);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      expect(document.activeElement).toBe(first);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+      expect(document.activeElement).toBe(second);
+    });
+
+    it('closes when the shown system changes and on destroy()', () => {
+      const { renderer, container } = setup();
+      control(container, 'down').click();
+      renderer.setSystem(makeSystem('other'));
+      expect(menu(container)).toBeNull();
+
+      const second = setup();
+      control(second.container, 'down').click();
+      const removed = vi.spyOn(document, 'removeEventListener');
+      second.renderer.destroy();
+      expect(menu(second.container)).toBeNull();
+      // its document listeners are released
+      const types = removed.mock.calls.map(([type]) => type);
+      expect(types).toEqual(expect.arrayContaining(['keydown', 'pointerdown']));
+      removed.mockRestore();
     });
   });
 });

@@ -16,6 +16,7 @@ import {
   VsmRendererOptions,
   VsmAnnotation,
   HolonPath,
+  S1Unit,
 } from './types';
 import { COLORS, getColors, type Palette, type RendererTheme } from './utils/palette';
 import {
@@ -64,6 +65,8 @@ const ICON_FULLSCREEN = `<svg width="16" height="16" viewBox="0 0 20 20" fill="n
 const ICON_RECURSION = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="10,2 18,6 10,10 2,6"/><polyline points="2,10 10,14 18,10"/><polyline points="2,14 10,18 18,14"/></svg>`;
 // Up one level: corner arrow pointing up
 const ICON_LEVEL_UP = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="12,7.5 7.5,3 3,7.5"/><path d="M17 17h-5.8a3.7 3.7 0 0 1-3.7-3.7V3"/></svg>`;
+// Down into a unit: corner arrow pointing down (mirror of ICON_LEVEL_UP)
+const ICON_LEVEL_DOWN = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="12,12.5 7.5,17 3,12.5"/><path d="M17 3h-5.8a3.7 3.7 0 0 0-3.7 3.7V17"/></svg>`;
 const ICON_FULLSCREEN_EXIT = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="7,2 7,7 2,7"/><polyline points="13,2 13,7 18,7"/><polyline points="2,13 7,13 7,18"/><polyline points="18,13 13,13 13,18"/></svg>`;
 
 /**
@@ -113,6 +116,9 @@ export class VsmRenderer {
   /** Recursive-mode toggle and up-one-level controls (state shown on the button). */
   private recursionBtn: HTMLButtonElement | null = null;
   private upBtn: HTMLButtonElement | null = null;
+  private downBtn: HTMLButtonElement | null = null;
+  /** Open drill-down menu (holons of the current level) and its document listeners. */
+  private downMenu: { el: HTMLElement; dispose: () => void } | null = null;
 
   // Recursion rendering + infinite zoom state
   private recursive: boolean;
@@ -349,6 +355,26 @@ export class VsmRenderer {
     if (this.onEvent) {
       this.onEvent({ type: 'drillUp', path: [...this._path] });
     }
+  }
+
+  /**
+   * Navigate down into the S1 unit at `index` of the shown system, when it is
+   * a holon (has `children`): the current system is pushed onto the
+   * drill-down stack, the child system is rendered, and
+   * `{ type: 'drillDown', index, unit, path }` is emitted — the same as
+   * double-clicking the unit. Does nothing for a unit without `children`.
+   * Works regardless of `drillOnDoubleClick`, which only governs
+   * double-clicks. Also bound to the down control next to the zoom buttons,
+   * which lists the holons of the shown level.
+   *
+   * @param index - Index of the unit in `system.s1`.
+   */
+  drillDown(index: number): void {
+    const unit = this.system.s1[index];
+    if (!unit?.children) return;
+    this._path.push(this.system);
+    this.setSystem(unit.children);
+    this.onEvent?.({ type: 'drillDown', index, unit, path: [...this._path] });
   }
 
   /**
@@ -652,8 +678,10 @@ export class VsmRenderer {
     }
     this.tooltipNode = null;
     this.controlButtons = [];
+    this.closeDownMenu();
     this.recursionBtn = null;
     this.upBtn = null;
+    this.downBtn = null;
     this.stage.destroy();
     this.stage = null as unknown as Konva.Stage;
   }
@@ -672,8 +700,10 @@ export class VsmRenderer {
     this.clearLayers();
 
     // Update system name label and the controls that depend on the state
-    // (recursion toggle, up one level)
+    // (recursion toggle, up / down one level); a drill-down menu lists the
+    // previous level's units, so it closes
     this.refreshSystemLabel();
+    this.closeDownMenu();
     this.refreshControls();
 
     // Host annotations are independent of the system, so they are drawn
@@ -1226,7 +1256,7 @@ export class VsmRenderer {
     }
   }
 
-  /** Sync the recursion toggle and the up control with the renderer state. */
+  /** Sync the recursion toggle and the up / down controls with the renderer state. */
   private refreshControls(): void {
     const rec = this.recursionBtn;
     if (rec) {
@@ -1240,6 +1270,120 @@ export class VsmRenderer {
       up.title = up.disabled ? 'Up one level (at top level)' : 'Up one level';
       this.styleControl(up);
     }
+    const down = this.downBtn;
+    if (down) {
+      down.disabled = this.drillableUnits().length === 0;
+      down.title = down.disabled ? 'Drill down (no units to drill into)' : 'Drill down into a unit';
+      down.setAttribute('aria-expanded', String(this.downMenu !== null));
+      this.styleControl(down);
+    }
+  }
+
+  /** Units of the shown system that can be drilled into, with their index. */
+  private drillableUnits(): Array<{ index: number; unit: S1Unit }> {
+    return this.system.s1.flatMap((unit, index) => (unit.children ? [{ index, unit }] : []));
+  }
+
+  private toggleDownMenu(): void {
+    if (this.downMenu) this.closeDownMenu();
+    else this.openDownMenu();
+  }
+
+  /**
+   * Menu of the shown level's holons, left of the down control: picking one
+   * drills into it. Arrow keys move between items, Escape or a click outside
+   * closes it.
+   */
+  private openDownMenu(): void {
+    const btn = this.downBtn;
+    const panel = this.controlsEl;
+    const units = this.drillableUnits();
+    if (!btn || !panel || units.length === 0) return;
+
+    const dark = this.theme === 'dark';
+    const fg = dark ? '#D6DAE2' : '#333';
+    const muted = dark ? '#8C93A3' : '#888';
+    const hoverBg = this.controlsHoverBg();
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Drill down into');
+    menu.style.cssText =
+      'position:absolute;right:40px;display:flex;flex-direction:column;min-width:180px;' +
+      'max-width:280px;max-height:60vh;overflow-y:auto;padding:4px;border-radius:6px;' +
+      `background:${dark ? '#262B36' : 'white'};border:1px solid ${dark ? '#3A4150' : '#D0D0D0'};` +
+      'box-shadow:0 2px 8px rgba(0,0,0,0.2);font-family:-apple-system,system-ui,sans-serif;' +
+      'font-size:12px;line-height:1.3;';
+    menu.style.top = `${btn.offsetTop}px`;
+
+    const items = units.map(({ index, unit }) => {
+      const item = document.createElement('button');
+      item.setAttribute('role', 'menuitem');
+      item.dataset.index = String(index);
+      item.style.cssText =
+        'display:flex;gap:8px;align-items:baseline;text-align:left;border:0;border-radius:4px;' +
+        `background:transparent;color:${fg};padding:6px 8px;cursor:pointer;font:inherit;`;
+      const row = document.createElement('span');
+      row.textContent = `1${String.fromCharCode(97 + index)}`;
+      row.style.cssText = `color:${muted};font-weight:600;flex:none;`;
+      const name = document.createElement('span');
+      name.textContent = unit.name || unit.id;
+      name.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      item.append(row, name);
+      if (unit.description) item.title = unit.description;
+      const highlight = (on: boolean) => {
+        item.style.background = on ? hoverBg : 'transparent';
+      };
+      item.addEventListener('mouseenter', () => highlight(true));
+      item.addEventListener('mouseleave', () => highlight(false));
+      item.addEventListener('focus', () => highlight(true));
+      item.addEventListener('blur', () => highlight(false));
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeDownMenu();
+        this.drillDown(index);
+      });
+      menu.appendChild(item);
+      return item;
+    });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        this.closeDownMenu();
+        btn.focus();
+        return;
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      items[(at + step + items.length) % items.length].focus();
+    };
+    const onPointerDown = (e: Event) => {
+      const t = e.target as Node | null;
+      if (t && (menu.contains(t) || btn.contains(t))) return;
+      this.closeDownMenu();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown);
+
+    panel.appendChild(menu);
+    this.downMenu = {
+      el: menu,
+      dispose: () => {
+        document.removeEventListener('keydown', onKey);
+        document.removeEventListener('pointerdown', onPointerDown);
+        menu.remove();
+      },
+    };
+    btn.setAttribute('aria-expanded', 'true');
+    items[0].focus();
+  }
+
+  private closeDownMenu(): void {
+    if (!this.downMenu) return;
+    this.downMenu.dispose();
+    this.downMenu = null;
+    this.downBtn?.setAttribute('aria-expanded', 'false');
   }
 
   private createControls(container: HTMLElement): void {
@@ -1296,6 +1440,13 @@ export class VsmRenderer {
     upBtn.dataset.control = 'up';
     this.upBtn = upBtn;
     panel.appendChild(upBtn);
+
+    const downBtn = makeBtn('Drill down into a unit', ICON_LEVEL_DOWN, () => this.toggleDownMenu());
+    downBtn.dataset.control = 'down';
+    downBtn.setAttribute('aria-haspopup', 'menu');
+    downBtn.setAttribute('aria-expanded', 'false');
+    this.downBtn = downBtn;
+    panel.appendChild(downBtn);
 
     container.appendChild(panel);
     this.controlsEl = panel;

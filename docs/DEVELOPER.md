@@ -83,6 +83,16 @@ renderer.drillUp(); // go back to parent VSM
 
 Double-clicking the canvas background also triggers `drillUp()` automatically when a stack is present, or resets the view when at root. The **up control** in the controls overlay (corner-arrow icon, below the recursion toggle) calls `drillUp()` too; it is disabled at the root level — useful in fullscreen, where the host's own navigation is hidden.
 
+### `drillDown(index: number): void`
+
+Navigate down into the S1 unit at `index` of the shown system, when it is a holon (has `children`): the current system is pushed onto the internal breadcrumb stack, the child system is rendered, and `{ type: 'drillDown', index, unit, path }` is emitted — exactly as when the unit is double-clicked. Does nothing for a unit without `children` or an index out of range. Works regardless of `drillOnDoubleClick`, which only governs double-clicks.
+
+```typescript
+renderer.drillDown(0); // into system.s1[0].children
+```
+
+The **down control** in the controls overlay (corner arrow pointing down, below the up control) opens a menu of the shown level's holons — row label ("1a") and name, the unit's `description` as hover text — and picking one calls `drillDown()`. Arrow keys move between items, Enter picks, Escape or a click outside closes. The control is disabled when the level has no holons.
+
 ### `setLevelLabel(label: string | null): void`
 
 Update the context label shown above the system name in the top-left overlay. Pass `null` to revert to the single system-name-only display.
@@ -430,7 +440,7 @@ All seven layers are added to a single `Konva.Stage`. The selection layer is the
 
 **Channel groups.** Each channel (a–g) is a `Konva.Group` stored in `channelGroups`. `setChannels()` toggles `group.visible()` without re-rendering, keeping channel show/hide at O(1).
 
-**Controls overlay.** Zoom/pan controls are plain DOM `<button>` elements appended to the container element (not Konva shapes), positioned `position: absolute; top: 16px; right: 16px` so they remain fixed in the container viewport regardless of canvas pan/zoom transforms: zoom in, zoom out, 1:1, fullscreen, then — after a small gap — the recursion toggle (`data-control="recursion"`, `aria-pressed` while on) and up one level (`data-control="up"`, disabled at the root). Because they live in the container, they stay available in fullscreen. Fullscreen uses the browser Fullscreen API; the `fullscreenchange` event listener is cleaned up in `destroy()`.
+**Controls overlay.** Zoom/pan controls are plain DOM `<button>` elements appended to the container element (not Konva shapes), positioned `position: absolute; top: 16px; right: 16px` so they remain fixed in the container viewport regardless of canvas pan/zoom transforms: zoom in, zoom out, 1:1, fullscreen, then — after a small gap — the recursion toggle (`data-control="recursion"`, `aria-pressed` while on), up one level (`data-control="up"`, disabled at the root) and drill down (`data-control="down"`, `aria-haspopup="menu"`; opens a `role="menu"` list of the level's holons, disabled when there are none). Because they live in the container, they stay available in fullscreen. Fullscreen uses the browser Fullscreen API; the `fullscreenchange` event listener is cleaned up in `destroy()`.
 
 **System label overlay.** A `<div>` injected at `top: 12px; left: 12px` displays the current system name. When `levelLabel` is set it shows two lines: the label (bold navy, 14 px) and `system.name` (grey, 11 px). Updated on every `setSystem` / `setLevelLabel` call without touching the Konva stage.
 
