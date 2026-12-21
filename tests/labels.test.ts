@@ -400,6 +400,38 @@ describe('renderEnvironmentLayer() — tooltips', () => {
     });
   });
 
+  it('draws the name of a not-mapped slice under its "?" marker', () => {
+    const dark = getColors('dark');
+    renderEnvironmentLayer(layer(), envSystem(), vi.fn(), dark);
+
+    const label = named('env-2-label')!.attrs;
+    expect(label.text).toBe('Unclear slice');
+    expect(label.fill).toBe(dark.caption);
+    const mark = texts().find((t) => t.text === '?')!;
+    expect(mark.fill).toBe(dark.caption);
+    expect(mark.y).toBeLessThan(label.y);
+    // only the shape fades, so marker and name stay readable
+    expect(named('env-2')!.attrs.opacity).toBe(1);
+    const shape = (
+      named('env-2') as unknown as { children: Array<{ kind: string; attrs: Attrs }> }
+    ).children.find((c) => c.kind === 'Path')!;
+    expect(shape.attrs.opacity).toBeLessThan(1);
+  });
+
+  it('keeps the "?" marker alone on an unnamed not-mapped slice', () => {
+    const sys = envSystem();
+    sys.environments[2] = { id: 'env-x' };
+    renderEnvironmentLayer(layer(), sys, vi.fn());
+    expect(named('env-2-label')).toBeUndefined();
+    expect(texts().filter((t) => t.text === '?')).toHaveLength(1);
+  });
+
+  it('still labels mapped blobs in white with their name or id', () => {
+    renderEnvironmentLayer(layer(), envSystem(), vi.fn());
+    expect(named('env-0-label')!.attrs).toMatchObject({ text: 'Market A', fill: COLORS.white });
+    expect(named('env-1-label')!.attrs.text).toBe('env-b');
+  });
+
   it('marks the future environment only when it has a name or description', () => {
     const sys = envSystem();
     renderEnvironmentLayer(layer(), sys, vi.fn());

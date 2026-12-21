@@ -89,7 +89,11 @@ export interface EnvBlob {
   id: string;
   /** ID of the S1 unit this environment belongs to. Required for a mapped blob; omit/empty for not-mapped slices. */
   s1Id?: string;
-  /** Label drawn on a mapped blob (truncated with "…"; the id when empty) and title of its hover tooltip. */
+  /**
+   * Label drawn on the blob (truncated with "…") and title of its hover
+   * tooltip. A mapped blob shows the id when it is empty; a not-mapped slice
+   * shows its "?" marker with the name under it, or the marker alone.
+   */
   name?: string;
   /** Longer text shown in the blob's hover tooltip under its name. */
   description?: string;

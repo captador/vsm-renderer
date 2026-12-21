@@ -27,8 +27,8 @@ export const COLORS = {
 
   // Labels
   label: '#3A3F45', // Unit name labels (dark on light canvas)
-  labelMuted: '#777777', // '?' marker on unmapped env slices
-  caption: '#3A3F45', // S3* / S2 name captions, drawn on the canvas itself
+  labelMuted: '#777777', // muted secondary text (system name under the level label)
+  caption: '#3A3F45', // S3* / S2 captions, not-mapped slice "?" + name: text on the canvas itself
 
   // Annotations (host-supplied text boxes)
   noteFill: '#FFFFFF',
