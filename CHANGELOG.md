@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Wheel zoom now scales proportionally to the scroll delta instead of a fixed ±10% per event, so macOS trackpad two-finger pinch/scroll zooms smoothly instead of accelerating explosively; a standard mouse notch still zooms ~10%
+- Wheel zoom now scales proportionally to the scroll delta instead of a fixed ±10% per event, so macOS trackpad two-finger pinch/scroll zooms smoothly instead of accelerating explosively; a standard mouse notch zooms ~20%
 
 ### Added
 

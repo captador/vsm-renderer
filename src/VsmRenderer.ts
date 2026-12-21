@@ -1123,10 +1123,10 @@ export class VsmRenderer {
       // with small deltas; a fixed ±10% step per event compounded
       // multiplicatively and made trackpad zoom feel explosive. Scaling
       // by deltaY keeps trackpads smooth; a standard mouse notch
-      // (|deltaY| ≈ 100) still zooms ~10%, and one event is capped so a
+      // (|deltaY| ≈ 100) zooms ~20%, and one event is capped so a
       // bursty delta cannot jump the view.
-      const step = Math.exp(-e.evt.deltaY * 0.001);
-      const newScale = oldScale * Math.min(1.1, Math.max(1 / 1.1, step));
+      const step = Math.exp(-e.evt.deltaY * 0.002);
+      const newScale = oldScale * Math.min(1.25, Math.max(1 / 1.25, step));
 
       // Clamp scale (effectively unbounded when infiniteZoom is on)
       const minZoom = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;

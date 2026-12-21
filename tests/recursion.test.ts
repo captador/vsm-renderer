@@ -1412,10 +1412,10 @@ describe('infinite zoom', () => {
   it('wheel zoom composes with the zoomIn button (internal zoom state stays in sync)', () => {
     const renderer = makeRenderer({ infiniteZoom: true });
     const wheel = mockStageHandlers['wheel'];
-    wheel({ evt: { preventDefault: vi.fn(), deltaY: -100 } }); // 1 → 1.1
-    expect(lastScaleX()).toBeCloseTo(1.1, 9);
-    renderer.zoomIn(2); // must continue from 1.1, not reset to 1
-    expect(lastScaleX()).toBeCloseTo(2.2, 9);
+    wheel({ evt: { preventDefault: vi.fn(), deltaY: -100 } }); // 1 → e^0.2
+    expect(lastScaleX()).toBeCloseTo(Math.exp(0.2), 9);
+    renderer.zoomIn(2); // must continue from e^0.2, not reset to 1
+    expect(lastScaleX()).toBeCloseTo(2 * Math.exp(0.2), 9);
   });
 
   it('setInfiniteZoom emits no event', () => {
