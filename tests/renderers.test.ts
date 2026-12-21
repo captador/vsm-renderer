@@ -17,13 +17,15 @@ import { renderMetasystemLayer } from '../src/renderers/MetasystemRenderer';
 import { renderUnitsLayer } from '../src/renderers/UnitsRenderer';
 import { renderChannelLayer } from '../src/renderers/ChannelRenderer';
 
+type MockEventHandler = (arg?: object) => void;
+
 // ============================================================================
 // Hoisted group registry — accessible in both vi.mock factory and test code
 // ============================================================================
 
 const registry = vi.hoisted(() => {
   type MockGroupEntry = {
-    handlers: Map<string, Function[]>;
+    handlers: Map<string, MockEventHandler[]>;
     fire: (event: string, arg?: object) => void;
     visible: ReturnType<typeof vi.fn>;
     add: ReturnType<typeof vi.fn>;
@@ -46,12 +48,12 @@ vi.mock('konva', () => {
   const mockStage = { container: () => mockContainerEl };
 
   class Group {
-    handlers = new Map<string, Function[]>();
+    handlers = new Map<string, MockEventHandler[]>();
     add = vi.fn();
     visible = vi.fn();
     destroyChildren = vi.fn();
 
-    on(event: string, cb: Function) {
+    on(event: string, cb: MockEventHandler) {
       for (const e of event.split(' ')) {
         const existing = this.handlers.get(e) || [];
         this.handlers.set(e, [...existing, cb]);
@@ -148,7 +150,7 @@ function makeSystem(id: string, unitCount = 2): VsmSystem {
 }
 
 function mockLayer() {
-  return new (Konva as unknown as { Layer: new () => object }).Layer() as any;
+  return new (Konva as unknown as { Layer: new () => object }).Layer() as Konva.Layer;
 }
 
 // ============================================================================
@@ -273,7 +275,11 @@ describe('renderEnvironmentLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => null),
     };
-    renderEnvironmentLayer(nullStageLayer as any, makeSystem('env-null-stage'), vi.fn());
+    renderEnvironmentLayer(
+      nullStageLayer as unknown as Konva.Layer,
+      makeSystem('env-null-stage'),
+      vi.fn()
+    );
 
     // futureBlob (0) and envBlobGroups (2,3) — all have stage-referencing handlers
     for (const idx of [0, 2, 3]) {
@@ -289,7 +295,11 @@ describe('renderEnvironmentLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => ({ container: () => null })),
     };
-    renderEnvironmentLayer(noStyleLayer as any, makeSystem('env-no-style'), vi.fn());
+    renderEnvironmentLayer(
+      noStyleLayer as unknown as Konva.Layer,
+      makeSystem('env-no-style'),
+      vi.fn()
+    );
 
     for (const idx of [0, 2, 3]) {
       expect(() => registry.groups[idx].fire('mouseenter')).not.toThrow();
@@ -425,7 +435,7 @@ describe('renderMetasystemLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => null),
     };
-    renderMetasystemLayer(nullStageLayer as any, makeSystem('meta'), vi.fn());
+    renderMetasystemLayer(nullStageLayer as unknown as Konva.Layer, makeSystem('meta'), vi.fn());
 
     for (let i = 0; i < 5; i++) {
       expect(() => registry.groups[i].fire('mouseenter')).not.toThrow();
@@ -440,7 +450,7 @@ describe('renderMetasystemLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => ({ container: () => null })),
     };
-    renderMetasystemLayer(noStyleLayer as any, makeSystem('meta'), vi.fn());
+    renderMetasystemLayer(noStyleLayer as unknown as Konva.Layer, makeSystem('meta'), vi.fn());
 
     for (let i = 0; i < 5; i++) {
       expect(() => registry.groups[i].fire('mouseenter')).not.toThrow();
@@ -597,7 +607,11 @@ describe('renderUnitsLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => null),
     };
-    renderUnitsLayer(nullStageLayer as any, makeSystem('units-null-stage', 2), vi.fn());
+    renderUnitsLayer(
+      nullStageLayer as unknown as Konva.Layer,
+      makeSystem('units-null-stage', 2),
+      vi.fn()
+    );
 
     for (let i = 0; i < 2; i++) {
       expect(() => registry.groups[i].fire('mouseenter')).not.toThrow();
@@ -612,7 +626,11 @@ describe('renderUnitsLayer()', () => {
       destroyChildren: vi.fn(),
       getStage: vi.fn(() => ({ container: () => null })),
     };
-    renderUnitsLayer(noStyleLayer as any, makeSystem('units-no-style', 2), vi.fn());
+    renderUnitsLayer(
+      noStyleLayer as unknown as Konva.Layer,
+      makeSystem('units-no-style', 2),
+      vi.fn()
+    );
 
     for (let i = 0; i < 2; i++) {
       expect(() => registry.groups[i].fire('mouseenter')).not.toThrow();

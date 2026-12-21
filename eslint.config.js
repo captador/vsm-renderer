@@ -43,6 +43,17 @@ export default [
     },
     rules: {
       ...tseslint.configs.recommended.rules,
+      // tsc already flags undefined variables; base no-undef false-positives on TS
+      'no-undef': 'off',
+      // Underscore prefix marks intentionally unused params/vars (mock signatures)
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+        },
+      ],
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       '@typescript-eslint/no-explicit-any': 'warn',

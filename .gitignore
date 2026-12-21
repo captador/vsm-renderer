@@ -12,7 +12,10 @@ dist-demo/
 dist/
 node_modules/
 coverage/
-tests/snapshots/
+
+### Test (snapshot baselines in tests/snapshots/ are committed on purpose)
+test-results/
+playwright-report/
 
 ### macOS template
 # General

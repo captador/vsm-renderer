@@ -6,7 +6,7 @@
 
 import Konva from 'konva';
 import { COLORS, type Palette } from '../utils/palette';
-import { SHAPE_DEF, shapeD, arrowHeadPoints } from '../utils/geometry';
+import { shapeD, arrowHeadPoints } from '../utils/geometry';
 
 /**
  * Shape definitions for S5 arms and homeostat arrows

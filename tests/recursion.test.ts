@@ -96,7 +96,10 @@ import {
 // ============================================================================
 
 const mockContainerEl = document.createElement('div');
-const mockStageHandlers: Record<string, Function> = {};
+
+type MockEventHandler = (arg?: object) => void;
+
+const mockStageHandlers: Record<string, MockEventHandler> = {};
 
 // Current mock stage scale — scale() writes it, scaleX() reads it, so the
 // wheel handler's internal-state sync (this.zoom = stage.scaleX()) works
@@ -107,7 +110,7 @@ let mockPos = { x: 0, y: 0 };
 const mockStage = {
   draggable: vi.fn(),
   add: vi.fn(),
-  on: vi.fn((event: string, handler: Function) => {
+  on: vi.fn((event: string, handler: MockEventHandler) => {
     for (const e of event.split(' ')) mockStageHandlers[e] = handler;
   }),
   batchDraw: vi.fn(),
@@ -124,7 +127,7 @@ const mockStage = {
 
 const registry = vi.hoisted(() => ({
   groups: [] as Array<{
-    handlers: Map<string, Function[]>;
+    handlers: Map<string, MockEventHandler[]>;
     fire: (event: string, arg?: object) => void;
     add: ReturnType<typeof vi.fn>;
     visible: ReturnType<typeof vi.fn>;
@@ -158,14 +161,14 @@ vi.mock('konva', () => {
   }
 
   class Group {
-    handlers = new Map<string, Function[]>();
+    handlers = new Map<string, MockEventHandler[]>();
     add = vi.fn();
     visible = vi.fn();
     destroyChildren = vi.fn();
     destroy = vi.fn();
     opts?: Record<string, unknown>;
 
-    on = vi.fn((event: string, cb: Function) => {
+    on = vi.fn((event: string, cb: MockEventHandler) => {
       for (const e of event.split(' ')) {
         const existing = this.handlers.get(e) || [];
         this.handlers.set(e, [...existing, cb]);
@@ -356,7 +359,7 @@ beforeEach(() => {
   registry.paths.length = 0;
   Object.keys(mockStageHandlers).forEach((k) => delete mockStageHandlers[k]);
   vi.clearAllMocks();
-  mockStage.on.mockImplementation((event: string, handler: Function) => {
+  mockStage.on.mockImplementation((event: string, handler: MockEventHandler) => {
     for (const e of event.split(' ')) mockStageHandlers[e] = handler;
   });
   mockScale = 1;
