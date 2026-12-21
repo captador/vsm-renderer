@@ -48,6 +48,8 @@ This renderer draws each element as specified below. **Sides matter for readabil
 | System 3\* | **Inverted** triangle (▽), tip down | `#FF5534` | "3\*" (white) | **Left side**, below S3                                                        |
 | System 2   | **Upward** triangle (△), tip up     | `#FFCC50` | "2" (white)   | **Right side**, below S3                                                       |
 
+**Names.** When a metasystem function has a `name`, the bars show it right of the number (number moves to a left column; name in dark `#3A3F45`, readable on all three bar fills, 11 px bold, word-wrapped, "…" when too long). The triangles are too small for text, so their name is a caption to the **right** of the ▽ / △ (11 px bold, `#3A3F45`, light `#D6DAE2` in dark theme) — for S3\* between the triangle and the S3 bar, for S2 between the triangle and the canvas edge, clear of the elbows, the channel b / f verticals and channel g. Name and `description` also appear in the hover tooltip.
+
 ### 3.2 Operational nodes (one set per S1 unit, repeated N times)
 
 | Element       | Shape             | Fill      | Stroke    | Notes                                              |
@@ -158,9 +160,9 @@ All clickable elements must indicate their interactivity through **hover color t
 
 | Element         | Hover affordance                                           | Click action                              |
 | --------------- | ---------------------------------------------------------- | ----------------------------------------- |
-| S5, S4, S3 bars | Lighter fill tint                                          | Emit `click:s5` / `click:s4` / `click:s3` |
-| S3\* triangle   | Lighter fill tint                                          | Emit `click:s3star`                       |
-| S2 triangle     | Lighter fill tint                                          | Emit `click:s2`                           |
+| S5, S4, S3 bars | Lighter fill tint; name/description tooltip (if any)       | Emit `click:s5` / `click:s4` / `click:s3` |
+| S3\* triangle   | Lighter fill tint; name/description tooltip (if any)       | Emit `click:s3star`                       |
+| S2 triangle     | Lighter fill tint; name/description tooltip (if any)       | Emit `click:s2`                           |
 | S1 unit         | Both circle and square get tint; full name tooltip appears | Emit `click:s1` with index and unit data  |
 | Env blob        | Lighter fill tint                                          | Emit `click:env` with index and env data  |
 | Future env blob | Lighter fill tint                                          | Emit `click:futureEnv`                    |

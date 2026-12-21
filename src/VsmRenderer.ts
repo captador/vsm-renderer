@@ -14,6 +14,7 @@ import {
   ChannelId,
   ChannelVisibility,
   VsmRendererOptions,
+  VsmAnnotation,
   HolonPath,
 } from './types';
 import { COLORS, getColors, type Palette, type RendererTheme } from './utils/palette';
@@ -49,6 +50,8 @@ import { renderMetasystemLayer } from './renderers/MetasystemRenderer';
 import { renderUnitsLayer } from './renderers/UnitsRenderer';
 import { updateHolonDetail, groupTransform, type HolonView } from './renderers/RecursionRenderer';
 import { renderTopLayer } from './renderers/TopLayerRenderer';
+import { renderAnnotationLayer } from './renderers/AnnotationRenderer';
+import { findTooltip, tooltipAnchorRect, type TooltipContent } from './renderers/tooltip';
 
 // ============================================================================
 // Controls widget icon SVGs
@@ -57,6 +60,10 @@ import { renderTopLayer } from './renderers/TopLayerRenderer';
 const ICON_ZOOM_IN = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="6.5"/><line x1="8.5" y1="5.5" x2="8.5" y2="11.5"/><line x1="5.5" y1="8.5" x2="11.5" y2="8.5"/><line x1="13.5" y1="13.5" x2="18" y2="18"/></svg>`;
 const ICON_ZOOM_OUT = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="6.5"/><line x1="5.5" y1="8.5" x2="11.5" y2="8.5"/><line x1="13.5" y1="13.5" x2="18" y2="18"/></svg>`;
 const ICON_FULLSCREEN = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="2,7 2,2 7,2"/><polyline points="13,2 18,2 18,7"/><polyline points="2,13 2,18 7,18"/><polyline points="18,13 18,18 13,18"/></svg>`;
+// Recursion levels: stacked layers
+const ICON_RECURSION = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="10,2 18,6 10,10 2,6"/><polyline points="2,10 10,14 18,10"/><polyline points="2,14 10,18 18,14"/></svg>`;
+// Up one level: corner arrow pointing up
+const ICON_LEVEL_UP = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="12,7.5 7.5,3 3,7.5"/><path d="M17 17h-5.8a3.7 3.7 0 0 1-3.7-3.7V3"/></svg>`;
 const ICON_FULLSCREEN_EXIT = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="7,2 7,7 2,7"/><polyline points="13,2 13,7 18,7"/><polyline points="2,13 7,13 7,18"/><polyline points="18,13 13,13 13,18"/></svg>`;
 
 /**
@@ -103,6 +110,9 @@ export class VsmRenderer {
   private theme: RendererTheme = 'light';
   private colors: Palette = COLORS;
   private controlButtons: HTMLButtonElement[] = [];
+  /** Recursive-mode toggle and up-one-level controls (state shown on the button). */
+  private recursionBtn: HTMLButtonElement | null = null;
+  private upBtn: HTMLButtonElement | null = null;
 
   // Recursion rendering + infinite zoom state
   private recursive: boolean;
@@ -112,6 +122,8 @@ export class VsmRenderer {
   private infiniteZoomAuto: boolean;
   /** Whether double-clicking a holon drills into it. */
   private drillOnDoubleClick: boolean;
+  /** Host-supplied text boxes, drawn on the annotations layer. */
+  private annotations: VsmAnnotation[];
 
   /**
    * Geometry of the current S1 units (plain or filled-holon glyphs), from the
@@ -139,6 +151,11 @@ export class VsmRenderer {
   // System name label overlay
   private systemLabelEl: HTMLElement | null = null;
   private levelLabel: string | null = null;
+
+  // Hover tooltip overlay (metasystem names / descriptions)
+  private tooltipEl: HTMLElement | null = null;
+  /** The node the tooltip is shown for, if any. */
+  private tooltipNode: Konva.Node | null = null;
 
   // Dimensions
   private width!: number;
@@ -187,6 +204,7 @@ export class VsmRenderer {
     this.infiniteZoom = options.infiniteZoom ?? this.recursive;
     this.infiniteZoomAuto = options.infiniteZoom === undefined && this.recursive;
     this.drillOnDoubleClick = options.drillOnDoubleClick ?? true;
+    this.annotations = [...(options.annotations ?? [])];
 
     // Create stage
     this.createStage(options.container);
@@ -238,18 +256,21 @@ export class VsmRenderer {
     // Inject controls overlay and system name label
     this.createControls(containerEl);
     this.createSystemLabel(containerEl);
+    this.createTooltip(containerEl);
   }
 
   /**
    * Create all Konva layers
    */
   private createLayers(): void {
-    // Layer order (bottom to top): env, channels, meta, units, top, selection
+    // Layer order (bottom to top): env, channels, meta, units, top,
+    // annotations, selection
     this.layers.env = new Konva.Layer();
     this.layers.channels = new Konva.Layer();
     this.layers.meta = new Konva.Layer();
     this.layers.units = new Konva.Layer();
     this.layers.top = new Konva.Layer();
+    this.layers.annotations = new Konva.Layer({ listening: false });
     this.selectionLayer = new Konva.Layer();
 
     // Add layers to stage
@@ -259,6 +280,7 @@ export class VsmRenderer {
       this.layers.meta,
       this.layers.units,
       this.layers.top,
+      this.layers.annotations,
       this.selectionLayer
     );
 
@@ -297,9 +319,16 @@ export class VsmRenderer {
    * navigating back up to a parent. The selection highlight is cleared
    * automatically.
    *
+   * The drill-down stack (see {@link drillUp}) is not extended by this
+   * call; but when `system` is one of its ancestors — a host navigating up
+   * with its own breadcrumbs — the stack is cut back to that level, so
+   * {@link drillUp}, the up control and double-click continue from there.
+   *
    * @param system - New VSM data tree to render.
    */
   setSystem(system: VsmSystem): void {
+    const i = this._path.lastIndexOf(system);
+    if (i >= 0) this._path.length = i;
     this.system = system;
     this.render();
   }
@@ -309,7 +338,9 @@ export class VsmRenderer {
    *
    * Pops the most recent ancestor and re-renders it, then emits
    * `{ type: 'drillUp', path }` with the remaining stack.
-   * Does nothing if already at the root level.
+   * Does nothing if already at the root level. Also bound to the up control
+   * next to the zoom buttons (disabled at the root level) and to
+   * double-clicking the background.
    */
   drillUp(): void {
     if (this._path.length === 0) return;
@@ -371,6 +402,7 @@ export class VsmRenderer {
     this.render();
     this.refreshSystemLabel();
     this.applyControlsTheme();
+    this.applyTooltipTheme();
   }
 
   /**
@@ -382,8 +414,10 @@ export class VsmRenderer {
    * the gap between them. Every level uses the same holon shape. Interiors
    * are built for the current viewport only — those large enough in device
    * pixels (`HOLON_LOD_MIN_PX`) and near the screen — and update as you zoom
-   * and pan. Re-renders the diagram. Drill-down/up navigation keeps working
-   * in this mode. Default `false`.
+   * and pan. Re-renders the diagram (no-op when unchanged). Drill-down/up
+   * navigation keeps working in this mode. Default `false`. Also toggled by
+   * the built-in control next to the zoom buttons, which emits
+   * `recursiveChange`.
    *
    * Enabling recursive mode also switches on infinite zoom (see
    * {@link setInfiniteZoom}) — deep nesting levels are sub-pixel at the
@@ -399,6 +433,7 @@ export class VsmRenderer {
    * ```
    */
   setRecursive(recursive: boolean): void {
+    if (recursive === this.recursive) return;
     const wasRecursive = this.recursive;
     this.recursive = recursive;
     // Enabling recursive mode turns on infinite zoom (deep nesting levels
@@ -456,6 +491,33 @@ export class VsmRenderer {
    */
   setDrillOnDoubleClick(enabled: boolean): void {
     this.drillOnDoubleClick = enabled;
+  }
+
+  /**
+   * Replace the text boxes (instructions, hints, notes) drawn on top of the
+   * diagram. Each {@link VsmAnnotation} gives only the text and the box
+   * centre in diagram coordinates (the space of `S5`, `S2`, `rowY(i)`, …);
+   * the renderer draws the box with its own font, padding, border and theme
+   * colors, sized to fit the text (wrapping at `ANNOTATION_MAX_WIDTH`).
+   * Boxes pan and zoom with the diagram, stay across {@link setSystem}
+   * calls, and don't catch pointer events. Pass `[]` to remove them all.
+   *
+   * @param annotations - The boxes to show; replaces the previous ones.
+   *
+   * @example
+   * ```typescript
+   * import { S2 } from '@captador/vsm-renderer';
+   * renderer.setAnnotations([
+   *   { text: 'Click a box to edit it', x: 450, y: 20 },
+   *   { text: 'Coordination rules live here', x: S2.cx, y: S2.botY + 40 },
+   * ]);
+   * ```
+   */
+  setAnnotations(annotations: VsmAnnotation[]): void {
+    this.annotations = [...annotations];
+    this.layers.annotations.destroyChildren();
+    renderAnnotationLayer(this.layers.annotations, this.annotations, this.colors);
+    this.layers.annotations.batchDraw();
   }
 
   /**
@@ -584,7 +646,14 @@ export class VsmRenderer {
       this.systemLabelEl.remove();
       this.systemLabelEl = null;
     }
+    if (this.tooltipEl) {
+      this.tooltipEl.remove();
+      this.tooltipEl = null;
+    }
+    this.tooltipNode = null;
     this.controlButtons = [];
+    this.recursionBtn = null;
+    this.upBtn = null;
     this.stage.destroy();
     this.stage = null as unknown as Konva.Stage;
   }
@@ -597,16 +666,26 @@ export class VsmRenderer {
    * Main render method - rebuilds all layers using component renderers
    */
   private render(): void {
-    // Clear selection and all layers
+    // Clear selection, tooltip and all layers
     this.clearSelection();
+    this.hideTooltip();
     this.clearLayers();
 
-    // Update system name label
+    // Update system name label and the controls that depend on the state
+    // (recursion toggle, up one level)
     this.refreshSystemLabel();
+    this.refreshControls();
+
+    // Host annotations are independent of the system, so they are drawn
+    // even when there is nothing else to draw
+    renderAnnotationLayer(this.layers.annotations, this.annotations, this.colors);
 
     // Get number of S1 units
     const n = this.system.s1.length;
-    if (n === 0) return;
+    if (n === 0) {
+      this.stage.batchDraw();
+      return;
+    }
 
     // Unit geometry for this render: one pure layout pass over the system
     // tree (filled holons in recursive mode), shared by all layers and by the
@@ -683,6 +762,8 @@ export class VsmRenderer {
    * Update stage transform based on zoom/pan
    */
   private updateTransform(): void {
+    // The tooltip is anchored to an element that is about to move
+    this.hideTooltip();
     this.stage.scale({ x: this.zoom, y: this.zoom });
     this.stage.position({ x: this.panX, y: this.panY });
     this.refreshHolonDetail();
@@ -1014,6 +1095,95 @@ export class VsmRenderer {
     }
   }
 
+  // ==========================================================================
+  // Hover tooltip
+  // ==========================================================================
+
+  /**
+   * DOM tooltip overlay: constant screen size at any zoom level, never
+   * clipped by the canvas and never part of it, like the other overlays.
+   */
+  private createTooltip(container: HTMLElement): void {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'tooltip');
+    el.style.cssText =
+      'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:101;' +
+      'max-width:260px;padding:5px 8px;border-radius:4px;box-sizing:border-box;' +
+      'font-family:-apple-system,system-ui,sans-serif;font-size:11px;line-height:1.4;' +
+      'box-shadow:0 1px 4px rgba(0,0,0,0.25);white-space:pre-line;overflow-wrap:anywhere;';
+    container.appendChild(el);
+    this.tooltipEl = el;
+    this.applyTooltipTheme();
+  }
+
+  private applyTooltipTheme(): void {
+    const el = this.tooltipEl;
+    if (!el) return;
+    // Dark chip; lifted a little in dark theme so it stands out from the
+    // dark canvas
+    const dark = this.theme === 'dark';
+    el.style.background = dark ? 'rgba(58,63,72,0.96)' : 'rgba(42,42,42,0.92)';
+    el.style.color = '#FFFFFF';
+    el.style.border = dark ? '1px solid rgba(255,255,255,0.18)' : 'none';
+  }
+
+  /** Show the tooltip of the element under the pointer, or hide it if it has none. */
+  private updateTooltip(target: Konva.Node | Konva.Stage | null | undefined): void {
+    const hit = target && target !== (this.stage as unknown) ? findTooltip(target) : null;
+    if (!hit) {
+      this.hideTooltip();
+      return;
+    }
+    if (hit.node === this.tooltipNode) return;
+    this.showTooltip(hit.node, hit.content);
+  }
+
+  /**
+   * Show `content` next to `node`: right of its on-screen bounds, or left of
+   * them when there is no room on the right, kept inside the container.
+   */
+  private showTooltip(node: Konva.Node, content: TooltipContent): void {
+    const el = this.tooltipEl;
+    if (!el) return;
+
+    while (el.firstChild) el.removeChild(el.firstChild);
+    const title = document.createElement('div');
+    title.style.fontWeight = '700';
+    title.textContent = content.title;
+    el.appendChild(title);
+    if (content.body) {
+      const body = document.createElement('div');
+      body.style.marginTop = '2px';
+      body.style.opacity = '0.9';
+      body.textContent = content.body;
+      el.appendChild(body);
+    }
+    el.style.display = 'block';
+    this.tooltipNode = node;
+
+    // Element outline on screen, relative to the canvas; the canvas may be
+    // offset inside the container (padding), the overlay is not
+    const r = tooltipAnchorRect(node);
+    const canvasEl = (this.stage as { content?: HTMLElement }).content;
+    const ox = canvasEl?.offsetLeft ?? 0;
+    const oy = canvasEl?.offsetTop ?? 0;
+    const gap = 8;
+    const cw = this.containerEl.clientWidth || this.width;
+    const ch = this.containerEl.clientHeight || this.height;
+    const tw = el.offsetWidth;
+    const th = el.offsetHeight;
+    let left = ox + r.x + r.width + gap;
+    if (left + tw > cw) left = ox + r.x - gap - tw;
+    const top = oy + r.y;
+    el.style.left = `${Math.round(Math.max(0, Math.min(left, cw - tw)))}px`;
+    el.style.top = `${Math.round(Math.max(0, Math.min(top, ch - th)))}px`;
+  }
+
+  private hideTooltip(): void {
+    this.tooltipNode = null;
+    if (this.tooltipEl) this.tooltipEl.style.display = 'none';
+  }
+
   private controlsBtnStyle(): string {
     const dark = this.theme === 'dark';
     const border = dark ? '#3A4150' : '#D0D0D0';
@@ -1037,9 +1207,38 @@ export class VsmRenderer {
   }
 
   private applyControlsTheme(): void {
-    const base = this.controlsBtnStyle();
-    for (const btn of this.controlButtons) {
-      btn.style.cssText = base;
+    for (const btn of this.controlButtons) this.styleControl(btn);
+  }
+
+  /** Base style plus the button's state: pressed (toggle on) or disabled. */
+  private styleControl(btn: HTMLButtonElement): void {
+    btn.style.cssText = this.controlsBtnStyle();
+    const dark = this.theme === 'dark';
+    if (btn.getAttribute('aria-pressed') === 'true') {
+      btn.style.background = dark ? '#33405A' : '#E8F0FE';
+      btn.style.borderColor = dark ? '#8FA8E8' : COLORS.navy;
+      btn.style.color = dark ? '#FFFFFF' : COLORS.navy;
+    }
+    if (btn.disabled) {
+      btn.style.opacity = '0.4';
+      btn.style.cursor = 'default';
+      btn.style.boxShadow = 'none';
+    }
+  }
+
+  /** Sync the recursion toggle and the up control with the renderer state. */
+  private refreshControls(): void {
+    const rec = this.recursionBtn;
+    if (rec) {
+      rec.setAttribute('aria-pressed', String(this.recursive));
+      rec.title = this.recursive ? 'Hide recursion levels' : 'Show all recursion levels';
+      this.styleControl(rec);
+    }
+    const up = this.upBtn;
+    if (up) {
+      up.disabled = this._path.length === 0;
+      up.title = up.disabled ? 'Up one level (at top level)' : 'Up one level';
+      this.styleControl(up);
     }
   }
 
@@ -1056,11 +1255,9 @@ export class VsmRenderer {
       btn.innerHTML = icon;
       btn.style.cssText = this.controlsBtnStyle();
       btn.addEventListener('mouseenter', () => {
-        btn.style.background = this.controlsHoverBg();
+        if (!btn.disabled) btn.style.background = this.controlsHoverBg();
       });
-      btn.addEventListener('mouseleave', () => {
-        btn.style.background = this.theme === 'dark' ? '#262B36' : 'white';
-      });
+      btn.addEventListener('mouseleave', () => this.styleControl(btn));
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         onClick();
@@ -1082,6 +1279,23 @@ export class VsmRenderer {
     document.addEventListener('fullscreenchange', onFsChange);
     this.fsChangeListener = onFsChange;
     panel.appendChild(fsBtn);
+
+    // Navigation controls — usable in fullscreen, where the host UI is hidden
+    const recBtn = makeBtn('Show all recursion levels', ICON_RECURSION, () => {
+      this.setRecursive(!this.recursive);
+      this.onEvent?.({ type: 'recursiveChange', recursive: this.recursive });
+    });
+    recBtn.dataset.control = 'recursion';
+    this.recursionBtn = recBtn;
+    const spacer = document.createElement('div');
+    spacer.style.height = '4px';
+    panel.appendChild(spacer);
+    panel.appendChild(recBtn);
+
+    const upBtn = makeBtn('Up one level', ICON_LEVEL_UP, () => this.drillUp());
+    upBtn.dataset.control = 'up';
+    this.upBtn = upBtn;
+    panel.appendChild(upBtn);
 
     container.appendChild(panel);
     this.controlsEl = panel;
@@ -1147,6 +1361,7 @@ export class VsmRenderer {
       };
 
       stage.position(newPos);
+      this.hideTooltip();
       // Sync internal zoom/pan state so zoomIn/zoomOut buttons, fitView and
       // resize() compose with wheel zoom instead of resetting to this.zoom
       this.zoom = stage.scaleX();
@@ -1158,7 +1373,16 @@ export class VsmRenderer {
 
     stage.on('dragstart', () => {
       stage.container().style.cursor = 'grabbing';
+      this.hideTooltip();
     });
+
+    // Hover tooltip: follows whichever tooltip-marked element (S1 units,
+    // metasystem bars and triangles, holon S3*/S2 markers) is under the pointer
+    stage.on('mousemove', (e) => {
+      if (stage.isDragging?.()) return;
+      this.updateTooltip(e.target);
+    });
+    stage.on('mouseleave', () => this.hideTooltip());
 
     // Panning brings holons into view — build their interiors as they come
     stage.on('dragmove', () => this.refreshHolonDetail());

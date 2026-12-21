@@ -177,3 +177,17 @@ export const MAX_INF_ZOOM = 1e9;
 
 /** Lower bound for `infiniteZoom` mode. */
 export const MIN_INF_ZOOM = 1e-9;
+
+// ── Annotations ───────────────────────────────────────────────────────────────
+
+/** Font size (diagram px) of annotation text boxes (`VsmAnnotation`). */
+export const ANNOTATION_FONT_SIZE = 12;
+
+/** Padding (diagram px) between an annotation box's border and its text. */
+export const ANNOTATION_PADDING = 8;
+
+/**
+ * Maximum width (diagram px) of an annotation box, padding included: longer
+ * lines wrap at word boundaries. Shorter text gets a narrower box.
+ */
+export const ANNOTATION_MAX_WIDTH = 240;
