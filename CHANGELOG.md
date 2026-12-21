@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Wheel zoom now scales proportionally to the scroll delta instead of a fixed ±10% per event, so macOS trackpad two-finger pinch/scroll zooms smoothly instead of accelerating explosively; a standard mouse notch zooms ~20%
+
 ### Added
 
 - Clicks across recursion levels: in recursive mode the S1 units, the S5/S4/S3 bars and the S3\* ▽ / S2 △ markers inside filled holons are interactive at every depth. Their events keep the usual types (`click:s1`, `click:s5`, … and the `dblclick:*` variants) and add `holonPath` — the chain of holons (`{ index, unit }`, outermost first) from the rendered system down to the system the element belongs to; `index` / `id` are relative to that system. Top-level events carry no `holonPath`. The click highlight follows the element into its holon (constant-width outline). New exported types `HolonPath` / `HolonPathStep`

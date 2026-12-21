@@ -1118,9 +1118,15 @@ export class VsmRenderer {
 
       if (!pointer) return;
 
-      // Calculate new scale
-      const direction = e.evt.deltaY > 0 ? -1 : 1;
-      const newScale = oldScale * (1 + direction * 0.1);
+      // Calculate new scale — proportional to the scroll amount.
+      // macOS two-finger pinch delivers many wheel events per second
+      // with small deltas; a fixed ±10% step per event compounded
+      // multiplicatively and made trackpad zoom feel explosive. Scaling
+      // by deltaY keeps trackpads smooth; a standard mouse notch
+      // (|deltaY| ≈ 100) zooms ~20%, and one event is capped so a
+      // bursty delta cannot jump the view.
+      const step = Math.exp(-e.evt.deltaY * 0.002);
+      const newScale = oldScale * Math.min(1.25, Math.max(1 / 1.25, step));
 
       // Clamp scale (effectively unbounded when infiniteZoom is on)
       const minZoom = this.infiniteZoom ? MIN_INF_ZOOM : MIN_ZOOM;
