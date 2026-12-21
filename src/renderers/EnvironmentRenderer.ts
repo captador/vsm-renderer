@@ -122,35 +122,68 @@ export function renderEnvironmentLayer(
 
     const fill = isUnmapped ? colors.envBlobUnmapped : colors.envBlob;
     const opacity = isUnmapped ? 0.55 : 0.72;
+    const unmappedName = isUnmapped ? envBlobData.name?.trim() : undefined;
 
-    // Tooltip: the full label (truncated on a mapped blob, "?" on a
-    // not-mapped slice) and the description
+    // Tooltip: the full label (truncated on the blob) and the description.
+    // A mapped blob fades as a whole; a not-mapped slice fades only its
+    // shape, so its "?" marker and name label stay readable.
     const envBlobGroup = new Konva.Group({
       name: `env-${i}`,
-      opacity,
+      opacity: isUnmapped ? 1 : opacity,
       ...tooltipAttrs(labelledTooltip(envBlobData, envBlobData.id)),
     });
 
     const envPath = new Konva.Path({
       data: blob(ENV_X, y, 43, 86, i + 3, 0.6),
       fill,
+      ...(isUnmapped ? { opacity } : {}),
     });
     envBlobGroup.add(envPath);
 
     if (isUnmapped) {
-      // "?" label to signal the complexity slice is not yet mapped
+      // "?" marker: the complexity slice is not yet mapped to an S1 unit.
+      // With a name, the marker moves up and the name goes under it.
       envBlobGroup.add(
         new Konva.Text({
-          x: ENV_X - 8,
-          y: y - 10,
+          x: ENV_X - 38,
+          y: unmappedName ? y - 32 : y - 10,
+          width: 76,
           text: '?',
           fontSize: 18,
           fontStyle: 'bold',
           fontFamily: '-apple-system, system-ui, sans-serif',
-          fill: colors.labelMuted,
+          // canvas caption color, faded: readable on the faded slice in
+          // both themes, still quieter than the name
+          fill: colors.caption,
+          align: 'center',
+          opacity: 0.6,
           listening: false,
         })
       );
+      if (unmappedName) {
+        // Not faded, in the canvas caption color: the faded slice is close
+        // to the canvas background (white text, as on mapped blobs, would
+        // vanish on it in the light theme)
+        envBlobGroup.add(
+          new Konva.Text({
+            x: ENV_X - 38,
+            y: y - 8,
+            width: 76,
+            height: 40,
+            text: unmappedName,
+            fontSize: 10,
+            fontFamily: '-apple-system, system-ui, sans-serif',
+            fontStyle: 'bold',
+            fill: colors.caption,
+            align: 'center',
+            verticalAlign: 'top',
+            wrap: 'word',
+            ellipsis: true,
+            listening: false,
+            name: `env-${i}-label`,
+          })
+        );
+      }
     } else {
       // Name label centered on the blob — white, since dark grey on the grey
       // blob is hard to read
@@ -170,6 +203,7 @@ export function renderEnvironmentLayer(
           wrap: 'word',
           ellipsis: true,
           listening: false,
+          name: `env-${i}-label`,
         })
       );
     }

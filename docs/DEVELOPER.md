@@ -385,7 +385,7 @@ interface EnvBlob {
 }
 ```
 
-`name` (or `id` when empty) is drawn on a mapped blob, truncated with "…"; a not-mapped slice shows "?". Hovering any blob shows a tooltip with the full name over the optional `description`.
+`name` (or `id` when empty) is drawn on a mapped blob in white, truncated with "…". A not-mapped slice shows its "?" marker with the `name` under it (or the marker alone when unnamed); only the slice's shape is faded, and the "?" and name use the theme-aware `caption` color, so they stay readable in both themes. Hovering any blob shows a tooltip with the full name over the optional `description`.
 
 ### `FutureEnvironment`
 
