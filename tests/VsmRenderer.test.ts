@@ -21,7 +21,9 @@ import { MAX_ZOOM, MIN_ZOOM, SPINE_X, ENV_X, rowY } from '../src/layout';
 const mockContainerEl = document.createElement('div');
 
 // Stage event handler registry — populated by mockStage.on()
-const mockStageHandlers: Record<string, Function> = {};
+type MockEventHandler = (arg?: object) => void;
+
+const mockStageHandlers: Record<string, MockEventHandler> = {};
 
 // Captures the actual Stage instance so dblclick tests can pass it as e.target
 let mockStageInstance: object = {};
@@ -29,7 +31,7 @@ let mockStageInstance: object = {};
 const mockStage = {
   draggable: vi.fn(),
   add: vi.fn(),
-  on: vi.fn((event: string, handler: Function) => {
+  on: vi.fn((event: string, handler: MockEventHandler) => {
     for (const e of event.split(' ')) mockStageHandlers[e] = handler;
   }),
   batchDraw: vi.fn(),
@@ -47,7 +49,7 @@ const mockStage = {
 // Group instance registry — populated by Group constructor
 type MockGroupEntry = {
   opts: Record<string, unknown>;
-  handlers: Map<string, Function[]>;
+  handlers: Map<string, MockEventHandler[]>;
   fire: (event: string, arg?: object) => void;
   on: ReturnType<typeof vi.fn>;
   add: ReturnType<typeof vi.fn>;
@@ -62,8 +64,7 @@ const mockEllipses: Array<Record<string, unknown>> = [];
 vi.mock('konva', () => {
   class Stage {
     constructor(_opts: object) {
-      Object.assign(this, mockStage);
-      mockStageInstance = this;
+      mockStageInstance = Object.assign(this, mockStage);
     }
   }
 
@@ -75,12 +76,12 @@ vi.mock('konva', () => {
   }
 
   class Group {
-    handlers = new Map<string, Function[]>();
+    handlers = new Map<string, MockEventHandler[]>();
     add = vi.fn();
     visible = vi.fn();
     destroyChildren = vi.fn();
 
-    on = vi.fn((event: string, cb: Function) => {
+    on = vi.fn((event: string, cb: MockEventHandler) => {
       for (const e of event.split(' ')) {
         const existing = this.handlers.get(e) || [];
         this.handlers.set(e, [...existing, cb]);
@@ -251,7 +252,7 @@ beforeEach(() => {
   Object.keys(mockStageHandlers).forEach((k) => delete mockStageHandlers[k]);
   vi.clearAllMocks();
   // Restore on() implementation since clearAllMocks resets it
-  mockStage.on.mockImplementation((event: string, handler: Function) => {
+  mockStage.on.mockImplementation((event: string, handler: MockEventHandler) => {
     for (const e of event.split(' ')) mockStageHandlers[e] = handler;
   });
   mockStage.scaleX.mockReturnValue(1);

@@ -4,7 +4,7 @@
  * Global test setup for vitest
  */
 
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // Extend expect with jest-dom matchers
 import * as matchers from '@testing-library/jest-dom/matchers';
